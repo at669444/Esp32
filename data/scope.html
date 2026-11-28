@@ -59,7 +59,7 @@ body{margin:0;font:15px/1.4 var(--f-ui);-webkit-tap-highlight-color:transparent}
 button,input{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
-.app{display:grid;gap:12px;max-width:900px;margin:0 auto;padding-block:12px 24px;
+.app{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;max-width:900px;margin:0 auto;padding-block:12px 24px;
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
 
 header{display:flex;align-items:center;gap:10px}
@@ -67,6 +67,7 @@ h1{margin:0;font:700 17px/1 var(--f-ui);letter-spacing:.02em}
 .conn{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--dim)}
 .conn i{width:8px;height:8px;border-radius:50%;background:var(--warn)}
 .conn.ok i{background:var(--ok)} .conn.bad i{background:var(--bad)}
+@media (max-width:400px){ .pd{display:none} .sh .led{display:none} h1{font-size:15px} .conn span{display:none} .mode button{width:30px} header{gap:7px} }
 .mode{display:flex;margin-left:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:2px;gap:2px}
 .mode button{border:0;background:none;width:34px;height:34px;border-radius:8px;cursor:pointer;font-size:16px;color:var(--dim);line-height:1}
 .mode button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
@@ -83,33 +84,37 @@ h1{margin:0;font:700 17px/1 var(--f-ui);letter-spacing:.02em}
   --s:radial-gradient(circle at 50% 50%,var(--bezel-hi) 0 1.2px,var(--screw) 1.6px 3px,var(--bezel-edge) 3.4px,transparent 4px);
   background:var(--s) 0 0/8px 8px no-repeat,var(--s) 100% 0/8px 8px no-repeat,var(--s) 0 100%/8px 8px no-repeat,var(--s) 100% 100%/8px 8px no-repeat}
 .strip{flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:7px;padding:9px 16px 9px}
-.sh{display:flex;align-items:center;gap:9px;min-width:0}
+.sh{display:flex;align-items:center;gap:8px;min-width:0}
 .led{flex:none;width:9px;height:9px;border-radius:50%;background:var(--c);border:1px solid var(--bezel-edge);
   box-shadow:0 0 6px var(--c),inset 0 -1px 2px rgb(0 0 0/.35)}
 .strip.over .led{background:var(--bad);box-shadow:0 0 8px var(--bad);animation:blink .8s steps(2) infinite}
-.badge{flex:none;font:800 10.5px/1 var(--f-num);letter-spacing:.1em;padding:4px 6px 3px;border-radius:3px;background:var(--c);color:#111;
-  box-shadow:inset 0 -1px 0 rgb(0 0 0/.25)}
-.nm{flex:1;min-width:0;font:700 12px/1 var(--f-ui);letter-spacing:.16em;text-transform:uppercase;color:var(--engrave);
-  text-shadow:0 1px 0 rgb(255 255 255/.1),0 -1px 0 rgb(0 0 0/.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* left: channel id and scale share one face */
+.badge,.scale{font:800 12px/1 var(--f-num);letter-spacing:.06em;white-space:nowrap}
+.badge{flex:none;padding:6px 7px 5px;border-radius:3px;background:var(--c);color:#111;box-shadow:inset 0 -1px 0 rgb(0 0 0/.25)}
 .lcd{background:var(--lcd);border:1px solid var(--bezel-edge);border-radius:4px;box-shadow:inset 0 2px 5px rgb(0 0 0/.55),0 1px 0 rgb(255 255 255/.12);
   font-family:var(--f-num);font-variant-numeric:tabular-nums;white-space:nowrap}
-.now{display:flex;align-items:baseline;gap:8px;padding:5px 9px 4px;min-width:118px;justify-content:flex-end}
-.at{font:10.5px var(--f-num);color:var(--screen-text)}
-.now b{font:700 23px/1 var(--f-num);letter-spacing:.04em;color:var(--c);text-shadow:0 0 8px color-mix(in srgb,var(--c) 55%,transparent)}
-.now small{font-size:.5em;color:var(--screen-text);margin-left:3px}
+.scale{display:flex;align-items:center;gap:6px;padding:5px 7px 5px;color:var(--c);text-shadow:0 0 6px color-mix(in srgb,var(--c) 45%,transparent)}
+.scale.over{color:var(--bad);text-shadow:0 0 6px var(--bad)}
+.lc{font:700 7.5px/1 var(--f-ui);letter-spacing:.16em;color:var(--screen-text);opacity:.8;text-shadow:none}
+.nm{flex:1;min-width:0;font:700 11px/1 var(--f-ui);letter-spacing:.16em;text-transform:uppercase;color:var(--engrave);
+  text-shadow:0 1px 0 rgb(255 255 255/.1),0 -1px 0 rgb(0 0 0/.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* right: min / actual / max, smaller */
+.read{flex:none;display:flex;margin-left:auto}
+.rd{display:flex;flex-direction:column;align-items:flex-end;gap:3px;padding:4px 7px 4px}
+.rd + .rd{border-left:1px solid var(--bezel-edge)}
+.rd span:last-child,.rd b{font:600 12px/1 var(--f-num);color:var(--screen-text)}
+.rd b{font-weight:800;font-size:13px;color:var(--c);text-shadow:0 0 6px color-mix(in srgb,var(--c) 55%,transparent)}
+.rd b small{font-size:.75em;margin-left:2px;color:var(--screen-text)}
+@media (max-width:520px){ .nm{display:none} .sh{gap:6px} .rd{padding:4px 5px}
+  .badge,.scale{font-size:11px;letter-spacing:.02em} .badge{padding:5px 5px 4px} .scale{padding:5px 5px;gap:4px}
+  .rd span:last-child{font-size:11px} .rd b{font-size:12px} .strip{padding-inline:12px} }
+.scale{min-width:0} .pd{font-style:normal} .scale span:last-child{overflow:hidden;text-overflow:ellipsis}
 .plot{position:relative;flex:1;min-height:0;border-radius:4px;overflow:hidden;background:var(--screen);border:1px solid var(--bezel-edge);
   box-shadow:inset 0 0 0 1px rgb(255 255 255/.04),0 1px 0 rgb(255 255 255/.14)}
 .plot canvas{position:absolute;inset:0;width:100%;height:100%}
 .plot::after{content:"";position:absolute;inset:0;pointer-events:none;
   background:radial-gradient(120% 140% at 50% 50%,transparent 55%,rgb(0 0 0/.35)),repeating-linear-gradient(0deg,rgb(0 0 0/.06) 0 1px,transparent 1px 3px);
   box-shadow:inset 0 3px 10px rgb(0 0 0/.55)}
-.sf{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px}
-.cell{display:flex;align-items:center;gap:5px;min-width:0}
-.cell:nth-child(2){justify-content:center} .cell:last-child{justify-content:flex-end}
-.cap{font:700 9px/1 var(--f-ui);letter-spacing:.18em;color:var(--engrave);text-shadow:0 1px 0 rgb(255 255 255/.1)}
-.lcd.sm{padding:4px 7px 3px;font-size:11.5px;font-weight:600;color:var(--screen-text);overflow:hidden;text-overflow:ellipsis;min-width:0}
-
-.lcd.sm.over{color:var(--bad);text-shadow:0 0 6px var(--bad)}
 
 .controls{display:flex;flex-wrap:wrap;gap:8px 6px;align-items:center;justify-content:space-around;padding:12px 14px}
 .side{display:flex;gap:8px;flex:1 1 100%}
@@ -168,24 +173,26 @@ legend{font-weight:700;font-size:14px;margin-bottom:6px}
 
   <div class="chart" id="chart">
     <section class="strip bezel" id="strip0" style="--c:var(--ch1)">
-      <header class="sh"><i class="led"></i><span class="badge">CH1</span><span class="nm" id="n0"></span>
-        <span class="lcd now"><span class="at" id="at0"></span><b id="v0">—</b></span></header>
+      <header class="sh"><i class="led"></i><span class="badge">CH1</span>
+        <span class="lcd scale"><span class="lc" id="scc0">AUTO</span><span id="sc0"></span></span>
+        <span class="nm" id="n0"></span>
+        <span class="lcd read">
+          <span class="rd"><span class="lc">MIN</span><span id="mn0">—</span></span>
+          <span class="rd"><span class="lc" id="at0">NOW</span><b id="v0">—</b></span>
+          <span class="rd"><span class="lc">MAX</span><span id="mx0">—</span></span>
+        </span></header>
       <div class="plot"><canvas id="cv0"></canvas></div>
-      <footer class="sf">
-        <div class="cell"><span class="cap">MIN</span><span class="lcd sm" id="mn0">—</span></div>
-        <div class="cell"><span class="cap" id="scc0">SCALE</span><span class="lcd sm" id="sc0"></span></div>
-        <div class="cell"><span class="cap">MAX</span><span class="lcd sm" id="mx0">—</span></div>
-      </footer>
     </section>
     <section class="strip bezel" id="strip1" style="--c:var(--ch2)">
-      <header class="sh"><i class="led"></i><span class="badge">CH2</span><span class="nm" id="n1"></span>
-        <span class="lcd now"><span class="at" id="at1"></span><b id="v1">—</b></span></header>
+      <header class="sh"><i class="led"></i><span class="badge">CH2</span>
+        <span class="lcd scale"><span class="lc" id="scc1">AUTO</span><span id="sc1"></span></span>
+        <span class="nm" id="n1"></span>
+        <span class="lcd read">
+          <span class="rd"><span class="lc">MIN</span><span id="mn1">—</span></span>
+          <span class="rd"><span class="lc" id="at1">NOW</span><b id="v1">—</b></span>
+          <span class="rd"><span class="lc">MAX</span><span id="mx1">—</span></span>
+        </span></header>
       <div class="plot"><canvas id="cv1"></canvas></div>
-      <footer class="sf">
-        <div class="cell"><span class="cap">MIN</span><span class="lcd sm" id="mn1">—</span></div>
-        <div class="cell"><span class="cap" id="scc1">SCALE</span><span class="lcd sm" id="sc1"></span></div>
-        <div class="cell"><span class="cap">MAX</span><span class="lcd sm" id="mx1">—</span></div>
-      </footer>
     </section>
   </div>
 
@@ -365,7 +372,7 @@ const readCol = () => { const cs = getComputedStyle(document.documentElement), g
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 function niceStep(range){ const raw = range/3, p = 10 ** Math.floor(Math.log10(raw)), f = raw/p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
-const divTxt = v => v < 1 ? `${+(v*1000).toPrecision(3)} mV/div` : `${+v.toPrecision(3)} V/div`;
+const divTxt = v => (v < 1 ? `${+(v*1000).toPrecision(3)} mV` : `${+v.toPrecision(3)} V`) + '<i class="pd">/div</i>';
 const valTxt = v => `${fmt(v)}<small>V</small>`;
 const scale = [{}, {}];
 function draw(){
@@ -443,15 +450,15 @@ function readouts(){
     if (touchX == null){
       const t1 = paused ? pauseEnd : lastT(), i0 = lowerBound(t1 - 0.3), i1 = lowerBound(t1 + 1e-9); let s = 0, n = 0;
       for (let i = i0; i < i1; i++){ s += val(k, ix(i)); n++; }
-      $('#v' + k).innerHTML = n ? valTxt(s/n) : '—'; $('#at' + k).textContent = paused ? 'held' : '';
+      $('#v' + k).innerHTML = n ? valTxt(s/n) : '—'; $('#at' + k).textContent = paused ? 'HELD' : 'NOW';
     }
     const sc = scale[k];
-    $('#mn' + k).textContent = sc.wMin != null ? fmt(sc.wMin) + ' V' : '—';
-    $('#mx' + k).textContent = sc.wMax != null ? fmt(sc.wMax) + ' V' : '—';
+    $('#mn' + k).textContent = sc.wMin != null ? fmt(sc.wMin) : '—';
+    $('#mx' + k).textContent = sc.wMax != null ? fmt(sc.wMax) : '—';
     const lim = RANGE*st.ch[k].mult, over = sc.wMax > lim*1.001 || sc.wMin < -lim*1.001, e = $('#sc' + k);
-    e.classList.toggle('over', over); $('#strip' + k).classList.toggle('over', over);
-    e.textContent = over ? 'OVER ±' + fmt(lim) + ' V' : !sc.step ? '' : VOLTS[st.vdiv][0] === 'full' ? `±${+lim.toPrecision(3)} V` : divTxt(sc.step);
-    $('#scc' + k).textContent = VOLTS[st.vdiv][0] === 'full' ? 'FULL' : st.vdiv ? 'SCALE' : 'AUTO';
+    e.parentElement.classList.toggle('over', over); $('#strip' + k).classList.toggle('over', over);
+    e.innerHTML = over ? '>±' + +lim.toPrecision(3) + ' V' : !sc.step ? '' : VOLTS[st.vdiv][0] === 'full' ? `±${+lim.toPrecision(3)} V` : divTxt(sc.step);
+    $('#scc' + k).textContent = over ? 'OVER' : VOLTS[st.vdiv][0] === 'full' ? 'FULL' : st.vdiv ? 'FIXED' : 'AUTO';
   });
   sync();
 }
