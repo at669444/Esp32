@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DualScope Logger</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="theme-color" content="#0d1117">
+<!--
+  DualScope Logger - 2-channel DC scope / data logger UI for ESP32-S3 + ADS1115.
+  Self-contained (no CDN) so it works on the ESP32 access point without internet.
+
+  Data in  (WebSocket ws://<esp>/ws):
+    binary : repeated 12-byte little-endian records  [uint32 t_ms][float32 ch1_volts][float32 ch2_volts]
+             (volts measured at the ADS1115 pin; the page applies the probe multiplier)
+    text   : {"t":123456,"a":2.512,"b":1.004}   (same fields, handy for first tests)
+             {"info":{"sps":250,"pga":[1,1]}}    (optional device status)
+  Data out (text JSON commands):
+    {"cmd":"sps","v":250}        ADS1115 data rate
+    {"cmd":"pga","ch":0,"v":1}   gain index 0..5 = ±6.144, ±4.096, ±2.048, ±1.024, ±0.512, ±0.256 V
+  When the page is not served over http (preview), it runs on simulated data.
+-->
+<style>
+/* Layout: instrument face. Phone portrait stacks readouts > screen > transport > panel;
+   landscape / tablet puts the screen left and the controls in a side column. */
+:root{
+  --bg:#0d1117; --panel:#151b24; --raise:#1d2531; --line:#2a3442; --fg:#e6ebf2; --dim:#8a96a8;
+  --screen:#06090d; --grid:#1c2633; --grid-axis:#2e3c4f;
+  --ch1:#ffc53d; --ch2:#3ad1e8; --math:#c58cff; --mark:#ff7a59;
+  --ok:#3ddc84; --warn:#ffb020; --bad:#ff4d5e; --accent:#5aa9ff; --on-accent:#06121f;
+  --f-ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --f-num:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: light){ :root:not([data-theme="dark"]){
+  --bg:#eef1f5; --panel:#ffffff; --raise:#e7ebf1; --line:#cfd6e0; --fg:#141a22; --dim:#5b6676;
+  --screen:#fbfcfe; --grid:#e3e8ef; --grid-axis:#c3ccd8;
+  --ch1:#c47f00; --ch2:#0089a3; --math:#7a3fd1; --mark:#d9480f;
+  --ok:#14883e; --warn:#b26a00; --bad:#d21f32; --accent:#1f6fd6; --on-accent:#ffffff; color-scheme:light } }
+:root[data-theme="light"]{
+  --bg:#eef1f5; --panel:#ffffff; --raise:#e7ebf1; --line:#cfd6e0; --fg:#141a22; --dim:#5b6676;
+  --screen:#fbfcfe; --grid:#e3e8ef; --grid-axis:#c3ccd8;
+  --ch1:#c47f00; --ch2:#0089a3; --math:#7a3fd1; --mark:#d9480f;
+  --ok:#14883e; --warn:#b26a00; --bad:#d21f32; --accent:#1f6fd6; --on-accent:#ffffff; color-scheme:light }
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{background:var(--bg);color:var(--fg)}
+body{margin:0;font:14px/1.4 var(--f-ui);-webkit-tap-highlight-color:transparent}
+button,input,select{font:inherit;color:inherit}
+.num{font-family:var(--f-num);font-variant-numeric:tabular-nums}
+
+.app{display:grid;gap:10px;max-width:1200px;margin:0 auto;padding-block:10px 28px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  grid-template-columns:minmax(0,1fr);grid-template-areas:"hdr" "cards" "scr" "tr" "panel"}
+@media (min-width:760px) and (orientation:landscape), (min-width:1000px){
+  .app{grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"hdr hdr" "scr cards" "scr tr" "scr panel";
+    grid-template-rows:auto auto auto 1fr;align-items:start}
+  .screen{aspect-ratio:auto!important;height:calc(100dvh - 90px);min-height:300px;position:sticky;top:10px}
+}
+
+/* header */
+header{grid-area:hdr;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.brand{font:700 13px/1 var(--f-num);letter-spacing:.18em;text-transform:uppercase}
+.brand small{display:block;font:500 10px/1.4 var(--f-ui);letter-spacing:.06em;color:var(--dim);text-transform:none}
+.status{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;background:var(--raise);
+  border:1px solid var(--line);font:600 11px/1 var(--f-num);color:var(--dim);white-space:nowrap}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+.pill.ok i{background:var(--ok)} .pill.warn i{background:var(--warn)} .pill.bad i{background:var(--bad)}
+.pill.rec{color:var(--bad);border-color:var(--bad)} .pill.rec i{background:var(--bad);animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:.2}}
+
+/* channel readouts */
+.cards{grid-area:cards;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 11px 8px;
+  text-align:left;cursor:pointer;min-width:0;border-top:3px solid var(--c)}
+.card[aria-pressed="true"]{box-shadow:inset 0 0 0 1px var(--c)}
+.card.off{opacity:.45}
+.card.alarm{border-color:var(--bad);animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{background:color-mix(in srgb,var(--bad) 16%,var(--panel))}}
+.card .tag{display:flex;justify-content:space-between;gap:6px;font:600 11px/1.2 var(--f-ui);color:var(--dim)}
+.card .tag b{color:var(--c);letter-spacing:.06em}
+.card .val{font:600 clamp(24px,7.5vw,34px)/1.15 var(--f-num);color:var(--c);margin:3px 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .val small{font-size:.45em;color:var(--dim);margin-left:3px}
+.card dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;margin:0;font-size:10px}
+.card dt{color:var(--dim)} .card dd{margin:0;font:500 11px/1.2 var(--f-num);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* screen */
+.screen{grid-area:scr;position:relative;aspect-ratio:5/4;max-width:100%;background:var(--screen);
+  border:1px solid var(--line);border-radius:10px;overflow:hidden;touch-action:none;user-select:none}
+.screen canvas{position:absolute;inset:0;width:100%;height:100%}
+.ov{position:absolute;display:flex;gap:5px;flex-wrap:wrap;pointer-events:none}
+.ov.tl{top:7px;left:8px} .ov.tr{top:7px;right:8px;justify-content:flex-end} .ov.bl{bottom:7px;left:8px}
+.chip{font:600 10.5px/1 var(--f-num);padding:4px 6px;border-radius:5px;background:color-mix(in srgb,var(--screen) 70%,transparent);
+  border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.chip.c1{color:var(--ch1)} .chip.c2{color:var(--ch2)} .chip.cm{color:var(--math)}
+.chip.state-ok{color:var(--ok)} .chip.state-warn{color:var(--warn)} .chip.state-hold{color:var(--bad);border-color:var(--bad)}
+.cursbox{position:absolute;left:8px;bottom:26px;font:500 10.5px/1.45 var(--f-num);padding:5px 7px;border-radius:6px;
+  background:color-mix(in srgb,var(--screen) 82%,transparent);border:1px solid var(--line);pointer-events:none}
+.cursbox span{display:inline-block;min-width:64px}
+
+/* transport */
+.transport{grid-area:tr;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.seg{display:inline-flex;background:var(--raise);border:1px solid var(--line);border-radius:9px;padding:2px}
+.seg button{border:0;background:none;padding:7px 11px;border-radius:7px;font-weight:600;font-size:13px;color:var(--dim);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--panel);color:var(--fg);box-shadow:0 1px 2px rgb(0 0 0/.25)}
+.btn{border:1px solid var(--line);background:var(--raise);padding:8px 12px;border-radius:9px;font-weight:600;font-size:13px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:6px;min-height:36px}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.hold{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn.recording{border-color:var(--bad);color:var(--bad)}
+.btn[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.btn:disabled{opacity:.45;cursor:default}
+.grow{flex:1}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* control panel */
+.panel{grid-area:panel;background:var(--panel);border:1px solid var(--line);border-radius:10px;min-width:0}
+.tabs{display:flex;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none}
+.tabs button{flex:1 0 auto;border:0;background:none;padding:10px 12px;font-weight:600;font-size:12.5px;color:var(--dim);
+  border-bottom:2px solid transparent;cursor:pointer}
+.tabs button[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--tc,var(--accent))}
+.tab{padding:12px;display:grid;gap:12px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.row>label,.lbl{font-size:12px;color:var(--dim);min-width:92px}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--raise)}
+.stepper button{border:0;background:none;width:40px;height:36px;font-size:18px;cursor:pointer}
+.stepper output{min-width:92px;text-align:center;font:600 13px var(--f-num);padding:0 4px}
+input[type=text],input[type=number],select{background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-width:0}
+input[type=number]{width:96px} input[type=text]{width:150px}
+.hint{font-size:11.5px;color:var(--dim);line-height:1.45}
+.meter{height:6px;border-radius:3px;background:var(--raise);overflow:hidden;flex:1;min-width:80px}
+.meter i{display:block;height:100%;background:var(--c,var(--accent))}
+.kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.kv div{background:var(--raise);border-radius:8px;padding:7px 9px}
+.kv b{display:block;font:600 14px var(--f-num)} .kv span{font-size:10.5px;color:var(--dim)}
+.toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);
+  padding:8px 14px;border-radius:8px;font-weight:600;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:5}
+.toast.show{opacity:1}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+
+<div class="app">
+  <header>
+    <div class="brand">DualScope<small>ESP32-S3 · ADS1115 · 2 ch DC</small></div>
+    <div class="status">
+      <span class="pill" id="pConn"><i></i><span>Demo data</span></span>
+      <span class="pill num" id="pRate"><i></i><span>— S/s</span></span>
+      <span class="pill rec" id="pRec" hidden><i></i><span>REC 00:00</span></span>
+    </div>
+  </header>
+
+  <div class="cards" id="cards"></div>
+
+  <div class="screen" id="screen">
+    <canvas id="cv"></canvas>
+    <div class="ov tl"><span class="chip c1" id="sV1"></span><span class="chip c2" id="sV2"></span><span class="chip cm" id="sVm" hidden></span></div>
+    <div class="ov tr"><span class="chip" id="sT"></span><span class="chip" id="sState"></span></div>
+    <div class="cursbox" id="curs" hidden></div>
+  </div>
+
+  <div class="transport" id="transport">
+    <div class="seg" role="group" aria-label="Display mode">
+      <button data-mode="roll" aria-pressed="true">Roll</button>
+      <button data-mode="scope" aria-pressed="false">Scope</button>
+      <button data-mode="log" aria-pressed="false">Log</button>
+    </div>
+    <button class="btn primary grow" id="bRun">Hold</button>
+    <button class="btn" id="bFit" title="Auto-fit both channels">Auto</button>
+    <button class="btn" id="bCurs" aria-pressed="false" title="Measurement cursors">Cursors</button>
+  </div>
+
+  <section class="panel">
+    <div class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-tab="time" aria-selected="true">Timebase</button>
+      <button role="tab" data-tab="ch0" aria-selected="false" style="--tc:var(--ch1)">CH1</button>
+      <button role="tab" data-tab="ch1" aria-selected="false" style="--tc:var(--ch2)">CH2</button>
+      <button role="tab" data-tab="trig" aria-selected="false">Trigger</button>
+      <button role="tab" data-tab="rec" aria-selected="false">Record</button>
+      <button role="tab" data-tab="dev" aria-selected="false">Device</button>
+    </div>
+
+    <div class="tab" data-pane="time">
+      <div class="row"><span class="lbl">Time / div</span>
+        <span class="stepper"><button id="tdDn" aria-label="Faster">−</button><output class="num" id="tdOut"></output><button id="tdUp" aria-label="Slower">+</button></span></div>
+      <div class="kv">
+        <div><b class="num" id="kSamples">0</b><span>samples held</span></div>
+        <div><b class="num" id="kSpan">0 s</b><span>history</span></div>
+        <div><b class="num" id="kMem">0%</b><span>buffer used</span></div>
+      </div>
+      <div class="row"><button class="btn" id="bClear">Clear history</button></div>
+      <p class="hint">Drag the screen to scroll back in time (it holds automatically). Pinch or use the mouse wheel to change time/div. Double-tap to auto-fit.</p>
+    </div>
+
+    <div class="tab" data-pane="ch0" hidden></div>
+    <div class="tab" data-pane="ch1" hidden></div>
+
+    <div class="tab" data-pane="trig" hidden>
+      <div class="row"><span class="lbl">Source</span>
+        <div class="seg" id="trSrc"><button data-v="0" aria-pressed="true">CH1</button><button data-v="1" aria-pressed="false">CH2</button></div></div>
+      <div class="row"><span class="lbl">Edge</span>
+        <div class="seg" id="trEdge"><button data-v="1" aria-pressed="true">Rising ↗</button><button data-v="-1" aria-pressed="false">Falling ↘</button></div></div>
+      <div class="row"><span class="lbl">Sweep</span>
+        <div class="seg" id="trMode"><button data-v="auto" aria-pressed="true">Auto</button><button data-v="normal" aria-pressed="false">Normal</button><button data-v="single" aria-pressed="false">Single</button></div></div>
+      <div class="row"><span class="lbl">Level</span>
+        <span class="stepper"><button id="tlDn">−</button><output class="num" id="tlOut"></output><button id="tlUp">+</button></span>
+        <button class="btn" id="tl50">50%</button></div>
+      <p class="hint">Trigger is evaluated on the phone, so it works for slow events: a load switching on, a relay, a battery sag. Switch to <b>Scope</b> mode to use it.</p>
+    </div>
+
+    <div class="tab" data-pane="rec" hidden>
+      <div class="row"><span class="lbl">Interval</span>
+        <select id="recIv">
+          <option value="0">Every sample</option><option value="0.1">10 per second</option><option value="1" selected>1 per second</option>
+          <option value="10">Every 10 s</option><option value="60">Every minute</option></select></div>
+      <div class="row">
+        <button class="btn primary grow" id="bRec">Start recording</button>
+        <button class="btn" id="bMark">Add marker</button></div>
+      <div class="kv">
+        <div><b class="num" id="rRows">0</b><span>rows</span></div>
+        <div><b class="num" id="rDur">00:00</b><span>duration</span></div>
+        <div><b class="num" id="rSize">0 kB</b><span>CSV size</span></div>
+      </div>
+      <div class="row"><button class="btn" id="bCsv">Download CSV</button><button class="btn" id="bRecClr">Discard</button></div>
+      <p class="hint">Rows are averaged over each interval and stored on the phone. Keep the screen on while recording; for unattended logging, let the ESP32 write the same CSV to flash.</p>
+    </div>
+
+    <div class="tab" data-pane="dev" hidden>
+      <div class="row"><label for="dSps">ADS1115 rate</label>
+        <select id="dSps"></select><span class="hint" id="dSpsHint"></span></div>
+      <div class="row"><label for="dMath">Math trace</label>
+        <select id="dMath"><option value="off">Off</option><option value="sub">CH1 − CH2</option><option value="add">CH1 + CH2</option><option value="mul">CH1 × CH2</option></select></div>
+      <div class="row"><label for="dUrl">WebSocket</label>
+        <input type="text" id="dUrl" spellcheck="false"><button class="btn" id="bConn">Connect</button><button class="btn" id="bDemo">Demo</button></div>
+      <div class="row"><label for="dWake">Screen</label>
+        <button class="btn" id="dWake" aria-pressed="false">Keep awake</button>
+        <button class="btn" id="dTheme">Theme: auto</button></div>
+      <p class="hint">The ADS1115 multiplexes its one converter, so each channel gets about half the selected rate. 128–250 S/s gives the cleanest DC readings; 860 S/s is noisier.</p>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+
+/* ---------- constants ---------- */
+const TDIV = [0.005,0.01,0.02,0.05,0.1,0.2,0.5,1,2,5,10,30,60,120,300,600];
+const VDIV = [0.001,0.002,0.005,0.01,0.02,0.05,0.1,0.2,0.5,1,2,5,10,20];
+const PGA  = [6.144,4.096,2.048,1.024,0.512,0.256];
+const SPS  = [8,16,32,64,128,250,475,860];
+const HX = 10, VY = 8;
+
+/* ---------- state (persisted per phone) ---------- */
+const DEF = {
+  mode:'roll', tdiv:8, active:0, math:'off', cursors:false, ca:.35, cb:.65, sps:5, theme:'auto',
+  trig:{src:0, edge:-1, level:12.3, mode:'auto'},
+  ch:[{name:'Battery', unit:'V', mult:5, vdiv:7, center:12.2, on:true, pga:1, lo:11.8, hi:14.6},
+      {name:'5 V rail', unit:'V', mult:5, vdiv:5, center:5.1, on:true, pga:1, lo:4.85, hi:5.25}]
+};
+let st;
+try { st = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem('dualscope') || '{}')); } catch { st = structuredClone(DEF); }
+let saveT; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('dualscope', JSON.stringify(st)); } catch {} }, 300); };
+
+let running = true, holdEnd = 0, viewT0 = 0, viewSpan = 1, trigState = 'auto', singleArmed = false;
+
+/* ---------- ring buffer (raw volts at ADC pin) ---------- */
+const CAP = 1 << 20, MASK = CAP - 1;
+const T = new Float64Array(CAP), A = new Float32Array(CAP), B = new Float32Array(CAP);
+let head = 0, count = 0, wallOffset = Date.now()/1000, rateCnt = 0, rate = 0;
+const ix = i => (head - count + i + CAP) & MASK;
+const lastT = () => count ? T[(head - 1 + CAP) & MASK] : 0;
+const firstT = () => count ? T[ix(0)] : 0;
+function lowerBound(t){ let lo = 0, hi = count; while (lo < hi){ const m = (lo + hi) >> 1; if (T[ix(m)] < t) lo = m + 1; else hi = m; } return lo; }
+function push(t, a, b){
+  T[head] = t; A[head] = a; B[head] = b; head = (head + 1) & MASK; if (count < CAP) count++;
+  rateCnt++; recFeed(t, a, b);
+}
+const val = (c, i) => (c ? B : A)[i] * st.ch[c].mult;
+function mathVal(i){ const a = A[i]*st.ch[0].mult, b = B[i]*st.ch[1].mult;
+  return st.math === 'sub' ? a - b : st.math === 'add' ? a + b : a * b; }
+
+/* ---------- formatting ---------- */
+function fmtV(v, unit='V'){
+  if (!isFinite(v)) return '—';
+  const a = Math.abs(v);
+  if (a < 1 && a !== 0) return (v*1000).toFixed(a < 0.01 ? 2 : 1) + ' m' + unit;
+  return v.toFixed(a >= 100 ? 1 : a >= 10 ? 3 : 4) + ' ' + unit;
+}
+function fmtT(s){
+  const a = Math.abs(s);
+  if (a < 1) return +(s*1000).toPrecision(3) + ' ms';
+  if (a < 60) return +s.toPrecision(3) + ' s';
+  if (a < 3600) return +(s/60).toPrecision(3) + ' min';
+  return +(s/3600).toPrecision(3) + ' h';
+}
+const fmtS = v => isFinite(v) ? v.toFixed(Math.abs(v) >= 10 ? 2 : 3) : '—';
+const clock = t => new Date((t + wallOffset)*1000).toTimeString().slice(0, 8);
+const mmss = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s/3600), m = Math.floor(s/60)%60, x = s%60;
+  return (h ? h + ':' : '') + String(m).padStart(2,'0') + ':' + String(x).padStart(2,'0'); };
+let toastT; function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800); }
+
+/* ---------- channel cards + channel tabs (built from one template) ---------- */
+const cards = $('#cards');
+st.ch.forEach((c, k) => {
+  const col = k ? 'var(--ch2)' : 'var(--ch1)';
+  cards.insertAdjacentHTML('beforeend', `
+    <button class="card" id="card${k}" style="--c:${col}" aria-pressed="false" title="Tap to select, long-press to hide">
+      <div class="tag"><b>CH${k+1}</b><span id="nm${k}"></span></div>
+      <div class="val num" id="v${k}">—</div>
+      <dl><div><dt>min</dt><dd id="mn${k}">—</dd></div><div><dt>max</dt><dd id="mx${k}">—</dd></div>
+          <div><dt>avg</dt><dd id="av${k}">—</dd></div><div><dt>p-p</dt><dd id="pp${k}">—</dd></div></dl>
+    </button>`);
+  $(`[data-pane="ch${k}"]`).innerHTML = `
+    <div class="row"><label for="cName${k}">Name</label><input type="text" id="cName${k}" maxlength="14">
+      <button class="btn" id="cOn${k}" aria-pressed="true">Visible</button></div>
+    <div class="row"><span class="lbl">Volts / div</span>
+      <span class="stepper"><button id="cVd${k}" aria-label="Smaller">−</button><output class="num" id="cVo${k}"></output><button id="cVu${k}" aria-label="Larger">+</button></span></div>
+    <div class="row"><span class="lbl">Position</span>
+      <span class="stepper"><button id="cPd${k}" aria-label="Move down">▼</button><output class="num" id="cPo${k}"></output><button id="cPu${k}" aria-label="Move up">▲</button></span></div>
+    <div class="row"><label for="cMul${k}">Probe ×</label><input type="number" id="cMul${k}" step="0.001" min="0.001">
+      <label for="cUnit${k}" style="min-width:0">Unit</label><select id="cUnit${k}"><option>V</option><option>A</option><option>W</option><option>°C</option><option>%</option></select></div>
+    <div class="row"><label for="cPga${k}">ADC range</label><select id="cPga${k}">${PGA.map((g,i)=>`<option value="${i}">±${g} V</option>`).join('')}</select>
+      <span class="meter" style="--c:${col}"><i id="cRaw${k}"></i></span></div>
+    <div class="hint num" id="cRawTxt${k}"></div>
+    <div class="row"><label for="cLo${k}">Alarm below</label><input type="number" id="cLo${k}" step="0.01">
+      <label for="cHi${k}" style="min-width:0">above</label><input type="number" id="cHi${k}" step="0.01"></div>
+    <p class="hint">Probe × converts the ADC pin voltage to the real value. The common 0–25 V sensor module is a 5:1 divider, so use 5. For a shunt or ACS712 current sensor enter V→A and pick unit A.</p>`;
+  const c$ = id => $('#' + id + k);
+  c$('cName').value = c.name; c$('cMul').value = c.mult; c$('cUnit').value = c.unit; c$('cPga').value = c.pga;
+  c$('cLo').value = c.lo ?? ''; c$('cHi').value = c.hi ?? '';
+  c$('cName').oninput = e => { c.name = e.target.value; syncUI(); save(); };
+  c$('cMul').onchange = e => { const v = parseFloat(e.target.value); if (v > 0) { c.mult = v; save(); syncUI(); } };
+  c$('cUnit').onchange = e => { c.unit = e.target.value; save(); syncUI(); };
+  c$('cPga').onchange = e => { c.pga = +e.target.value; send({cmd:'pga', ch:k, v:c.pga}); save(); };
+  c$('cLo').onchange = e => { c.lo = e.target.value === '' ? null : +e.target.value; save(); };
+  c$('cHi').onchange = e => { c.hi = e.target.value === '' ? null : +e.target.value; save(); };
+  c$('cOn').onclick = () => { c.on = !c.on; save(); syncUI(); };
+  c$('cVd').onclick = () => { c.vdiv = Math.max(0, c.vdiv - 1); save(); syncUI(); };
+  c$('cVu').onclick = () => { c.vdiv = Math.min(VDIV.length - 1, c.vdiv + 1); save(); syncUI(); };
+  c$('cPd').onclick = () => { c.center += VDIV[c.vdiv] * 0.5; save(); syncUI(); };
+  c$('cPu').onclick = () => { c.center -= VDIV[c.vdiv] * 0.5; save(); syncUI(); };
+  const card = $('#card' + k); let lp;
+  card.onpointerdown = () => { lp = setTimeout(() => { lp = null; c.on = !c.on; save(); syncUI(); toast(`CH${k+1} ${c.on ? 'shown' : 'hidden'}`); }, 550); };
+  card.onpointerup = card.onpointerleave = () => { if (lp) clearTimeout(lp); };
+  card.onclick = () => { if (lp === null) return; st.active = k; save(); syncUI(); selectTab('ch' + k); };
+});
+
+/* ---------- tabs ---------- */
+function selectTab(name){
+  $$('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
+  $$('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== name);
+}
+$$('#tabs button').forEach(b => b.onclick = () => selectTab(b.dataset.tab));
+
+/* ---------- transport ---------- */
+function setRun(on){ running = on; if (!on) holdEnd = viewT0 + viewSpan; else singleArmed = st.trig.mode === 'single'; syncUI(); }
+$$('[data-mode]').forEach(b => b.onclick = () => { st.mode = b.dataset.mode; save(); setRun(true); });
+$('#bRun').onclick = () => setRun(!running);
+$('#bFit').onclick = autoFit;
+$('#bCurs').onclick = () => { st.cursors = !st.cursors; save(); syncUI(); };
+$('#tdDn').onclick = () => zoomT(-1); $('#tdUp').onclick = () => zoomT(1);
+function zoomT(d){ if (st.mode === 'log') { st.mode = 'roll'; } st.tdiv = Math.min(TDIV.length-1, Math.max(0, st.tdiv + d)); save(); syncUI(); }
+$('#bClear').onclick = () => { count = 0; toast('History cleared'); };
+
+const segBind = (sel, key, cast) => $$(sel + ' button').forEach(b => b.onclick = () => { st.trig[key] = cast(b.dataset.v); save(); if (key === 'mode') setRun(true); syncUI(); });
+segBind('#trSrc', 'src', Number); segBind('#trEdge', 'edge', Number); segBind('#trMode', 'mode', String);
+const tStep = () => VDIV[st.ch[st.trig.src].vdiv] / 5;
+$('#tlDn').onclick = () => { st.trig.level -= tStep(); save(); syncUI(); };
+$('#tlUp').onclick = () => { st.trig.level += tStep(); save(); syncUI(); };
+$('#tl50').onclick = () => { const s = stats(st.trig.src, viewT0, viewT0 + viewSpan); if (s) { st.trig.level = (s.min + s.max)/2; save(); syncUI(); } };
+
+$('#dSps').innerHTML = SPS.map((s,i) => `<option value="${i}">${s} S/s</option>`).join('');
+$('#dSps').value = st.sps;
+$('#dSps').onchange = e => { st.sps = +e.target.value; send({cmd:'sps', v:SPS[st.sps]}); save(); syncUI(); };
+$('#dMath').value = st.math; $('#dMath').onchange = e => { st.math = e.target.value; save(); syncUI(); };
+$('#dTheme').onclick = () => { st.theme = {auto:'dark', dark:'light', light:'auto'}[st.theme]; applyTheme(); save(); };
+function applyTheme(){ if (st.theme === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = st.theme;
+  $('#dTheme').textContent = 'Theme: ' + st.theme; colors = null; }
+
+let wake = null;
+$('#dWake').onclick = async () => {
+  if (wake) { wake.release(); wake = null; }
+  else { try { wake = await navigator.wakeLock.request('screen'); wake.onrelease = () => { wake = null; syncUI(); }; } catch { toast('This browser cannot keep the screen on'); } }
+  syncUI();
+};
+
+/* ---------- auto-fit: CH1 in the upper half, CH2 in the lower half ---------- */
+function autoFit(){
+  const span = viewSpan || TDIV[st.tdiv]*HX;
+  [0,1].forEach(k => {
+    const s = stats(k, viewT0, viewT0 + span); if (!s) return;
+    const c = st.ch[k], range = Math.max(s.max - s.min, Math.abs(s.avg)*0.002, 1e-4);
+    let i = VDIV.findIndex(v => v * 3 >= range); if (i < 0) i = VDIV.length - 1;
+    c.vdiv = i; const mid = (s.max + s.min)/2;
+    c.center = mid + (k ? 2 : -2) * VDIV[i];
+  });
+  save(); syncUI(); toast('Auto-fit');
+}
+
+/* ---------- stats over a time window ---------- */
+function stats(k, t0, t1, fn){
+  const i0 = lowerBound(t0), i1 = lowerBound(t1); if (i1 - i0 < 1) return null;
+  let mn = Infinity, mx = -Infinity, sum = 0;
+  const step = Math.max(1, Math.floor((i1 - i0)/20000));
+  let n = 0;
+  for (let i = i0; i < i1; i += step){ const j = ix(i), v = fn ? fn(j) : val(k, j); if (v < mn) mn = v; if (v > mx) mx = v; sum += v; n++; }
+  return {min:mn, max:mx, avg:sum/n};
+}
+function recentAvg(k, sec){ const t1 = lastT(); const s = stats(k, t1 - sec, t1 + 1); return s ? s.avg : NaN; }
+
+/* ---------- canvas ---------- */
+const cv = $('#cv'), ctx = cv.getContext('2d'), scr = $('#screen');
+let W = 0, H = 0, dpr = 1, colors = null, colMin = new Float32Array(0), colMax = new Float32Array(0);
+function resize(){ const r = scr.getBoundingClientRect(); dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.max(50, Math.round(r.width)); H = Math.max(50, Math.round(r.height));
+  cv.width = W*dpr; cv.height = H*dpr; colMin = new Float32Array(W); colMax = new Float32Array(W); }
+new ResizeObserver(resize).observe(scr);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => colors = null);
+function readColors(){ const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
+  colors = {font:'10px '+g('--f-num'), grid:g('--grid'), axis:g('--grid-axis'), dim:g('--dim'), c:[g('--ch1'), g('--ch2')], math:g('--math'), mark:g('--mark'), bad:g('--bad'), fg:g('--fg'), screen:g('--screen')}; }
+
+function findTrigger(){
+  const span = TDIV[st.tdiv]*HX, pre = span*0.2, tEnd = lastT();
+  const k = st.trig.src, lvl = st.trig.level, e = st.trig.edge;
+  let i = lowerBound(tEnd - (span - pre)) - 1;
+  const iMin = Math.max(1, lowerBound(tEnd - span*6));
+  for (; i >= iMin; i--){
+    const a = val(k, ix(i-1)), b = val(k, ix(i));
+    if (e > 0 ? (a < lvl && b >= lvl) : (a > lvl && b <= lvl)) return T[ix(i)];
+  }
+  return null;
+}
+
+let lastTrigT = null;
+function draw(){
+  if (!colors) readColors();
+  const span = st.mode === 'log' ? Math.max(1, lastT() - firstT()) : TDIV[st.tdiv]*HX;
+  let t0;
+  if (!running) t0 = holdEnd - span;
+  else if (st.mode === 'scope'){
+    const tt = findTrigger();
+    if (tt != null){ lastTrigT = tt; trigState = 'trig'; t0 = tt - span*0.2;
+      if (st.trig.mode === 'single' && singleArmed){ singleArmed = false; running = false; holdEnd = t0 + span; syncUI(); } }
+    else if (st.trig.mode === 'auto'){ trigState = 'auto'; t0 = lastT() - span; lastTrigT = null; }
+    else { trigState = 'wait'; t0 = lastTrigT != null ? lastTrigT - span*0.2 : lastT() - span; }
+  } else t0 = st.mode === 'log' ? firstT() : lastT() - span;
+  viewT0 = t0; viewSpan = span;
+
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle = colors.screen; ctx.fillRect(0,0,W,H);
+  const dx = W/HX, dy = H/VY;
+  // graticule
+  ctx.lineWidth = 1; ctx.strokeStyle = colors.grid; ctx.beginPath();
+  for (let i = 1; i < HX; i++){ const x = Math.round(i*dx)+.5; ctx.moveTo(x,0); ctx.lineTo(x,H); }
+  for (let j = 1; j < VY; j++){ const y = Math.round(j*dy)+.5; ctx.moveTo(0,y); ctx.lineTo(W,y); }
+  ctx.stroke();
+  ctx.strokeStyle = colors.axis; ctx.beginPath();
+  const cx = Math.round(W/2)+.5, cy = Math.round(H/2)+.5;
+  ctx.moveTo(cx,0); ctx.lineTo(cx,H); ctx.moveTo(0,cy); ctx.lineTo(W,cy);
+  for (let i = 0; i < HX*5; i++){ const x = Math.round(i*dx/5)+.5; ctx.moveTo(x,cy-3); ctx.lineTo(x,cy+3); }
+  for (let j = 0; j < VY*5; j++){ const y = Math.round(j*dy/5)+.5; ctx.moveTo(cx-3,y); ctx.lineTo(cx+3,y); }
+  ctx.stroke();
+
+  const xOf = t => (t - t0)/span*W;
+  const i0 = Math.max(0, lowerBound(t0) - 1), i1 = Math.min(count, lowerBound(t0 + span) + 1);
+
+  // markers
+  ctx.setLineDash([4,4]); ctx.strokeStyle = colors.mark; ctx.beginPath();
+  for (const m of rec.marks){ const x = xOf(m.t); if (x >= 0 && x <= W){ ctx.moveTo(x,0); ctx.lineTo(x,H); } }
+  ctx.stroke(); ctx.setLineDash([]);
+
+  // traces
+  const traces = [];
+  if (st.math !== 'off') traces.push({fn:mathVal, ch:st.ch[0], color:colors.math});
+  [1,0].forEach(k => { if (st.ch[k].on) traces.push({fn:j => val(k,j), ch:st.ch[k], color:colors.c[k]}); });
+  for (const tr of traces){
+    const vd = VDIV[tr.ch.vdiv], yOf = v => H/2 - (v - tr.ch.center)/vd*dy;
+    ctx.strokeStyle = tr.color; ctx.lineWidth = 1.6; ctx.lineJoin = 'round'; ctx.beginPath();
+    const n = i1 - i0;
+    if (n > W*2){ // min/max envelope per pixel column
+      colMin.fill(Infinity); colMax.fill(-Infinity);
+      for (let i = i0; i < i1; i++){ const j = ix(i), x = Math.floor(xOf(T[j])); if (x < 0 || x >= W) continue;
+        const v = tr.fn(j); if (v < colMin[x]) colMin[x] = v; if (v > colMax[x]) colMax[x] = v; }
+      let started = false;
+      for (let x = 0; x < W; x++){ if (colMin[x] === Infinity) continue;
+        const ya = yOf(colMax[x]), yb = yOf(colMin[x]);
+        if (!started){ ctx.moveTo(x+.5, ya); started = true; } else ctx.lineTo(x+.5, ya);
+        ctx.lineTo(x+.5, Math.max(yb, ya+1)); }
+    } else {
+      for (let i = i0; i < i1; i++){ const j = ix(i), x = xOf(T[j]), y = yOf(tr.fn(j)); i === i0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y); }
+      if (n < W/6) for (let i = i0; i < i1; i++){ const j = ix(i); ctx.rect(xOf(T[j])-1, yOf(tr.fn(j))-1, 2, 2); }
+    }
+    ctx.stroke();
+    // channel ground/centre marker on the left edge
+    const y0 = Math.min(H-6, Math.max(6, yOf(tr.ch.center + 0)));
+    ctx.fillStyle = tr.color; ctx.beginPath(); ctx.moveTo(0, y0-5); ctx.lineTo(7, y0); ctx.lineTo(0, y0+5); ctx.fill();
+  }
+
+  // voltage labels for the selected channel
+  const ac = st.ch[st.active], avd = VDIV[ac.vdiv];
+  ctx.font = colors.font;
+  ctx.fillStyle = colors.c[st.active]; ctx.globalAlpha = .75; ctx.textBaseline = 'middle';
+  for (let j = 1; j < VY; j++){ if (j === 4 || j % 2) continue; const v = ac.center + (VY/2 - j)*avd; ctx.fillText(fmtV(v, ac.unit), 10, j*dy - 7); }
+  ctx.fillText(fmtV(ac.center, ac.unit), 10, cy - 8);
+  ctx.globalAlpha = 1;
+
+  // time labels
+  ctx.fillStyle = colors.dim; ctx.textBaseline = 'bottom';
+  for (let i = 2; i < HX; i += 2){ const t = t0 + i*span/HX;
+    const lbl = st.mode === 'log' ? clock(t) : st.mode === 'scope' && lastTrigT != null ? fmtT(t - (t0 + span*0.2)) : fmtT(t - (t0 + span));
+    const w = ctx.measureText(lbl).width; ctx.fillText(lbl, Math.min(W - w - 4, i*dx + 3), H - 4); }
+
+  // trigger markers
+  if (st.mode === 'scope'){
+    const tc = st.ch[st.trig.src], y = H/2 - (st.trig.level - tc.center)/VDIV[tc.vdiv]*dy, x = W*0.2;
+    ctx.fillStyle = colors.c[st.trig.src];
+    ctx.beginPath(); ctx.moveTo(W, y-5); ctx.lineTo(W-8, y); ctx.lineTo(W, y+5); ctx.fill();
+    ctx.globalAlpha = .35; ctx.fillRect(0, Math.round(y), W, 1); ctx.globalAlpha = 1;
+    ctx.fillStyle = colors.fg; ctx.beginPath(); ctx.moveTo(x-5, 0); ctx.lineTo(x+5, 0); ctx.lineTo(x, 7); ctx.fill();
+  }
+
+  // cursors
+  const box = $('#curs');
+  if (st.cursors){
+    const xs = [st.ca*W, st.cb*W], ts = xs.map(x => t0 + x/W*span);
+    ctx.strokeStyle = colors.fg; ctx.globalAlpha = .7; ctx.setLineDash([2,3]); ctx.beginPath();
+    xs.forEach(x => { ctx.moveTo(Math.round(x)+.5, 0); ctx.lineTo(Math.round(x)+.5, H); }); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    ctx.fillStyle = colors.fg; ctx.textBaseline = 'top'; ctx.fillText('A', xs[0]+4, 18); ctx.fillText('B', xs[1]+4, 18);
+    const at = t => { if (!count) return [NaN,NaN]; const i = Math.min(count-1, lowerBound(t)); const j = ix(i); return [val(0,j), val(1,j)]; };
+    const va = at(ts[0]), vb = at(ts[1]), dt = ts[1] - ts[0];
+    box.hidden = false;
+    box.innerHTML = `<div><span>ΔT ${fmtT(dt)}</span><span>${dt ? (1/Math.abs(dt)).toPrecision(3) + ' Hz' : ''}</span></div>` +
+      [0,1].map(k => `<div style="color:var(--ch${k+1})"><span>A ${fmtV(va[k], st.ch[k].unit)}</span><span>B ${fmtV(vb[k], st.ch[k].unit)}</span><span>Δ ${fmtV(vb[k]-va[k], st.ch[k].unit)}</span></div>`).join('');
+  } else box.hidden = true;
+}
+
+/* ---------- pointer: drag to pan, pinch / wheel to zoom, cursors ---------- */
+const ptrs = new Map(); let drag = null, pinch0 = 0, lastTap = 0;
+scr.addEventListener('pointerdown', e => {
+  scr.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e);
+  if (ptrs.size === 2){ const [p, q] = [...ptrs.values()]; pinch0 = Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY); drag = null; return; }
+  const r = scr.getBoundingClientRect(), x = e.clientX - r.left;
+  if (st.cursors){ for (const key of ['ca','cb']) if (Math.abs(st[key]*W - x) < 22){ drag = {cursor:key}; return; } }
+  drag = {x:e.clientX, end:viewT0 + viewSpan, moved:false};
+  const now = performance.now(); if (now - lastTap < 300) autoFit(); lastTap = now;
+});
+scr.addEventListener('pointermove', e => {
+  if (!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId, e);
+  if (ptrs.size === 2){ const [p, q] = [...ptrs.values()], d = Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY);
+    if (d > pinch0*1.3){ zoomT(-1); pinch0 = d; } else if (d < pinch0/1.3){ zoomT(1); pinch0 = d; } return; }
+  if (!drag) return;
+  const r = scr.getBoundingClientRect();
+  if (drag.cursor){ st[drag.cursor] = Math.min(1, Math.max(0, (e.clientX - r.left)/W)); save(); return; }
+  const ddx = e.clientX - drag.x;
+  if (!drag.moved && Math.abs(ddx) > 6){ drag.moved = true; if (running){ running = false; syncUI(); } if (st.mode === 'log') { st.mode = 'roll'; syncUI(); } }
+  if (drag.moved){ holdEnd = Math.min(lastT(), Math.max(firstT() + viewSpan*0.5, drag.end - ddx/W*viewSpan)); }
+});
+const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch0 = 0; if (!ptrs.size) drag = null; };
+scr.addEventListener('pointerup', up); scr.addEventListener('pointercancel', up);
+scr.addEventListener('wheel', e => { e.preventDefault(); zoomT(e.deltaY > 0 ? 1 : -1); }, {passive:false});
+
+/* ---------- recorder ---------- */
+const rec = {on:false, rows:[], marks:[], t0:0, acc:null};
+function recFeed(t, a, b){
+  if (!rec.on) return;
+  const iv = +$('#recIv').value;
+  if (!rec.acc) rec.acc = {t, a:0, b:0, n:0};
+  const q = rec.acc; q.a += a; q.b += b; q.n++;
+  if (t - q.t >= iv){ rec.rows.push([t, q.a/q.n*st.ch[0].mult, q.b/q.n*st.ch[1].mult]); rec.acc = null; }
+}
+$('#bRec').onclick = () => { rec.on = !rec.on; if (rec.on){ if (!rec.rows.length) rec.t0 = lastT(); toast('Recording'); } else toast(`Stopped · ${rec.rows.length} rows`); syncUI(); };
+$('#bMark').onclick = () => { const t = lastT(); rec.marks.push({t, n:rec.marks.length + 1}); toast(`Marker ${rec.marks.length} at ${clock(t)}`); };
+$('#bRecClr').onclick = () => { rec.rows = []; rec.marks = []; rec.acc = null; rec.on = false; syncUI(); toast('Recording discarded'); };
+$('#bCsv').onclick = () => {
+  if (!rec.rows.length){ toast('Nothing recorded yet'); return; }
+  const c = st.ch, lines = [`time_s,clock,${c[0].name} (${c[0].unit}),${c[1].name} (${c[1].unit}),marker`];
+  let m = 0;
+  for (const [t, a, b] of rec.rows){
+    let mk = ''; while (m < rec.marks.length && rec.marks[m].t <= t){ mk = 'M' + rec.marks[m].n; m++; }
+    lines.push(`${(t - rec.t0).toFixed(3)},${new Date((t + wallOffset)*1000).toISOString()},${a.toFixed(5)},${b.toFixed(5)},${mk}`);
+  }
+  const url = URL.createObjectURL(new Blob([lines.join('\n')], {type:'text/csv'}));
+  const a = document.createElement('a'); a.href = url; a.download = `dualscope_${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.csv`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+};
+
+/* ---------- data sources ---------- */
+let ws = null, wsUrl = '', live = false, demoTimer = null, demoT = 0;
+function send(o){ if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+function setConn(kind, text){ const p = $('#pConn'); p.className = 'pill ' + kind; p.lastElementChild.textContent = text; }
+function connect(url){
+  stopDemo(); wsUrl = url; if (ws){ ws.onclose = null; ws.close(); }
+  setConn('warn', 'Connecting…');
+  try { ws = new WebSocket(url); } catch { setConn('bad', 'Bad address'); return; }
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { live = true; count = 0; wallOffset = null; setConn('ok', 'Live · ' + new URL(url).host);
+    send({cmd:'sps', v:SPS[st.sps]}); st.ch.forEach((c,k) => send({cmd:'pga', ch:k, v:c.pga})); };
+  ws.onmessage = e => {
+    if (typeof e.data === 'string'){ let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.t != null){ if (wallOffset == null) wallOffset = Date.now()/1000 - m.t/1000; push(m.t/1000, m.a, m.b); }
+      return; }
+    const dv = new DataView(e.data);
+    for (let o = 0; o + 12 <= dv.byteLength; o += 12){
+      const t = dv.getUint32(o, true)/1000; if (wallOffset == null) wallOffset = Date.now()/1000 - t;
+      push(t, dv.getFloat32(o+4, true), dv.getFloat32(o+8, true)); }
+  };
+  ws.onclose = () => { live = false; setConn('bad', 'Reconnecting…'); setTimeout(() => { if (wsUrl === url && !demoTimer) connect(url); }, 2000); };
+}
+
+// Simulated bench: 12 V battery feeding a 5 V regulator; a load switches on for 2 s every 7 s.
+function demoSample(t){
+  const ph = t % 7, load = ph > 4.6 && ph < 6.6 ? 1 : 0;
+  demoSample.f += (load - demoSample.f) * 0.02;
+  const n = () => (Math.random() - .5);
+  const bat = 12.62 - 0.42*demoSample.f - 0.03*Math.sin(t/23) + n()*0.008;
+  const rail = 5.02 - 0.035*demoSample.f + 0.012*Math.sin(2*Math.PI*1.5*t) + n()*0.004;
+  return [bat/5, rail/5];
+}
+demoSample.f = 0;
+function startDemo(){
+  if (ws){ ws.onclose = null; ws.close(); ws = null; } wsUrl = ''; live = false;
+  setConn('warn', 'Demo data'); wallOffset = Date.now()/1000; count = 0;
+  const dtp = () => 2/SPS[st.sps];
+  for (demoT = 0; demoT < 90; demoT += dtp()){ const [a,b] = demoSample(demoT); push(demoT, a, b); }
+  const tStart = performance.now()/1000 - demoT;
+  clearInterval(demoTimer);
+  demoTimer = setInterval(() => { const now = performance.now()/1000 - tStart;
+    while (demoT < now){ const [a,b] = demoSample(demoT); push(demoT, a, b); demoT += dtp(); } }, 40);
+  wallOffset = Date.now()/1000 - demoT;
+}
+function stopDemo(){ clearInterval(demoTimer); demoTimer = null; }
+$('#bConn').onclick = () => connect($('#dUrl').value.trim());
+$('#bDemo').onclick = () => { startDemo(); toast('Demo data'); };
+$('#dUrl').value = (location.protocol === 'http:' ? `ws://${location.host}` : 'ws://192.168.4.1') + '/ws';
+if (location.protocol === 'http:') connect($('#dUrl').value); else startDemo();
+
+/* ---------- UI sync (slow path, ~5 Hz) ---------- */
+function syncUI(){
+  $$('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === st.mode));
+  const rb = $('#bRun'); rb.textContent = running ? 'Hold' : 'Run'; rb.className = 'btn grow ' + (running ? 'primary' : 'hold');
+  $('#bCurs').setAttribute('aria-pressed', st.cursors);
+  $('#tdOut').textContent = fmtT(TDIV[st.tdiv]) + '/div';
+  $('#tlOut').textContent = fmtV(st.trig.level, st.ch[st.trig.src].unit);
+  [['#trSrc', st.trig.src], ['#trEdge', st.trig.edge], ['#trMode', st.trig.mode]].forEach(([s, v]) =>
+    $$(s + ' button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v) === String(v))));
+  st.ch.forEach((c, k) => {
+    $('#nm' + k).textContent = c.name; $('#card' + k).classList.toggle('off', !c.on);
+    $('#card' + k).setAttribute('aria-pressed', st.active === k);
+    $('#cVo' + k).textContent = fmtV(VDIV[c.vdiv], c.unit) + '/div';
+    $('#cPo' + k).textContent = fmtV(c.center, c.unit);
+    const on = $('#cOn' + k); on.setAttribute('aria-pressed', c.on); on.textContent = c.on ? 'Visible' : 'Hidden';
+    $('#sV' + (k+1)).textContent = `CH${k+1} ${fmtV(VDIV[c.vdiv], c.unit)}/div`;
+    $('#sV' + (k+1)).hidden = !c.on;
+  });
+  const mlab = {sub:'CH1−CH2', add:'CH1+CH2', mul:'CH1×CH2'}[st.math];
+  $('#sVm').hidden = !mlab; if (mlab) $('#sVm').textContent = mlab;
+  $('#sT').textContent = st.mode === 'log' ? 'All ' + fmtT(viewSpan) : fmtT(TDIV[st.tdiv]) + '/div';
+  const s = $('#sState');
+  if (!running){ s.textContent = 'HOLD'; s.className = 'chip state-hold'; }
+  else if (st.mode === 'scope'){ s.textContent = {trig:"TRIG'D", auto:'AUTO', wait:'WAIT'}[trigState]; s.className = 'chip ' + (trigState === 'trig' ? 'state-ok' : 'state-warn'); }
+  else { s.textContent = st.mode === 'log' ? 'LOG' : 'ROLL'; s.className = 'chip state-ok'; }
+  $('#dWake').setAttribute('aria-pressed', !!wake); $('#dWake').textContent = wake ? 'Awake ✓' : 'Keep awake';
+  $('#dSpsHint').textContent = `≈ ${Math.round(SPS[st.sps]/2)} S/s per channel`;
+  const br = $('#bRec'); br.textContent = rec.on ? 'Stop recording' : rec.rows.length ? 'Resume recording' : 'Start recording';
+  br.className = 'btn grow ' + (rec.on ? 'recording' : 'primary');
+}
+
+const alarmed = [false, false];
+function slowTick(){
+  rate = rateCnt * 4; rateCnt = 0;
+  const rp = $('#pRate'); rp.lastElementChild.textContent = `${rate} S/s`; rp.className = 'pill num ' + (rate ? 'ok' : 'bad');
+  st.ch.forEach((c, k) => {
+    const v = recentAvg(k, 0.25), s = stats(k, viewT0, viewT0 + viewSpan);
+    $('#v' + k).innerHTML = isFinite(v) ? fmtV(v, c.unit).replace(/ (\S+)$/, '<small>$1</small>') : '—';
+    $('#mn' + k).textContent = s ? fmtS(s.min) : '—'; $('#mx' + k).textContent = s ? fmtS(s.max) : '—';
+    $('#av' + k).textContent = s ? fmtS(s.avg) : '—'; $('#pp' + k).textContent = s ? fmtS(s.max - s.min) : '—';
+    const bad = isFinite(v) && ((c.lo != null && v < c.lo) || (c.hi != null && v > c.hi));
+    $('#card' + k).classList.toggle('alarm', bad);
+    if (bad && !alarmed[k]){ toast(`CH${k+1} ${c.name}: ${fmtV(v, c.unit)} out of range`); try { navigator.vibrate?.([120,60,120]); } catch {} }
+    alarmed[k] = bad;
+    const raw = recentAvg(k, 0.25) / c.mult, fs = PGA[c.pga], pct = Math.min(100, Math.abs(raw)/fs*100);
+    $('#cRaw' + k).style.width = (isFinite(pct) ? pct : 0) + '%';
+    $('#cRawTxt' + k).textContent = isFinite(raw) ? `ADC pin ${raw.toFixed(4)} V of ±${fs} V (${pct.toFixed(0)}%)${pct > 95 ? ' · clipping, choose a wider range' : pct < 10 ? ' · a narrower range gives more resolution' : ''}` : '';
+  });
+  $('#kSamples').textContent = count.toLocaleString(); $('#kSpan').textContent = fmtT(lastT() - firstT());
+  $('#kMem').textContent = Math.round(count/CAP*100) + '%';
+  const pr = $('#pRec'); pr.hidden = !rec.on && !rec.rows.length;
+  const dur = rec.rows.length ? rec.rows[rec.rows.length-1][0] - rec.t0 : 0;
+  pr.lastElementChild.textContent = (rec.on ? 'REC ' : 'Paused ') + mmss(dur); pr.classList.toggle('rec', rec.on);
+  $('#rRows').textContent = rec.rows.length.toLocaleString(); $('#rDur').textContent = mmss(dur);
+  $('#rSize').textContent = Math.round(rec.rows.length*58/1024) + ' kB';
+  syncUI();
+}
+
+applyTheme(); syncUI(); selectTab('time');
+setInterval(slowTick, 250);
+(function loop(){ if (W) draw(); requestAnimationFrame(loop); })();
+document.addEventListener('visibilitychange', async () => { if (wake === null && document.visibilityState === 'visible' && $('#dWake').getAttribute('aria-pressed') === 'true') { try { wake = await navigator.wakeLock.request('screen'); } catch {} } });
+})();
+</script>
