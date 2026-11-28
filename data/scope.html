@@ -16,7 +16,7 @@
   "multiplier" setting. When not served by the ESP32 the page shows simulated data.
 -->
 <style>
-/* Layout: two readouts, one chart with a strip per channel, one row of controls. */
+/* Layout: one card per channel (header: name + live value, plot, footer: min / scale / max), then a row of knobs. */
 :root{
   --bg:#0d1117; --panel:#161c25; --line:#283241; --fg:#e8edf3; --dim:#8b97a8;
   --ch1:#ffc53d; --ch2:#3ad1e8; --ok:#3ddc84; --warn:#ffb020; --bad:#ff4d5e; --accent:#5aa9ff; --on-accent:#06121f;
@@ -49,18 +49,24 @@ h1{margin:0;font:700 17px/1 var(--f-ui);letter-spacing:.02em}
 .conn.ok i{background:var(--ok)} .conn.bad i{background:var(--bad)}
 .icon{margin-left:auto;width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:19px}
 
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
-.card .name{font-size:13px;font-weight:600;color:var(--c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.card .val{font:600 clamp(28px,9vw,42px)/1.15 var(--f-num);font-variant-numeric:tabular-nums;color:var(--c);white-space:nowrap}
-.card .val small{font-size:.45em;color:var(--dim);margin-left:4px}
-.card .range{font:12px var(--f-num);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.paused{font:700 10.5px/1 var(--f-ui);letter-spacing:.1em;padding:5px 7px;border-radius:6px;background:var(--bad);color:#fff}
 
-.chart{position:relative;height:min(52vh,420px);min-height:240px;background:var(--panel);border:1px solid var(--line);
-  border-radius:12px;overflow:hidden;touch-action:none;user-select:none}
-.chart canvas{position:absolute;inset:0;width:100%;height:100%}
-.paused{position:absolute;top:8px;right:8px;font:600 11px/1 var(--f-ui);letter-spacing:.08em;padding:5px 7px;border-radius:6px;
-  background:var(--bad);color:#fff}
+.chart{display:flex;flex-direction:column;gap:10px;height:min(66vh,560px);min-height:320px;touch-action:none;user-select:none}
+.strip{flex:1 1 0;min-height:0;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.sh{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);
+  background:linear-gradient(90deg,color-mix(in srgb,var(--c) 16%,var(--panel)),var(--panel) 70%)}
+.badge{font:800 10.5px/1 var(--f-num);letter-spacing:.08em;padding:4px 6px;border-radius:5px;background:var(--c);color:var(--panel)}
+.nm{flex:1;min-width:0;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.now{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.at{font:11px var(--f-num);color:var(--dim)}
+.now b{font:700 24px/1 var(--f-num);font-variant-numeric:tabular-nums;color:var(--c)}
+.now small{font-size:.55em;color:var(--dim);margin-left:3px;font-weight:600}
+.plot{position:relative;flex:1;min-height:0}
+.plot canvas{position:absolute;inset:0;width:100%;height:100%}
+.sf{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 12px;border-top:1px solid var(--line);
+  font:11px var(--f-num);color:var(--dim);white-space:nowrap}
+.sf b{color:var(--fg);font-weight:600;margin-left:5px;font-variant-numeric:tabular-nums}
+.sf .sc{padding:2px 7px;border:1px solid var(--line);border-radius:5px;overflow:hidden;text-overflow:ellipsis}
 
 .controls{display:flex;flex-wrap:wrap;gap:8px 6px;align-items:center;justify-content:space-around;background:var(--panel);
   border:1px solid var(--line);border-radius:12px;padding:10px 8px}
@@ -85,7 +91,6 @@ h1{margin:0;font:700 17px/1 var(--f-ui);letter-spacing:.02em}
 .rotor{transition:transform .28s cubic-bezier(.3,1.4,.5,1)}
 .knob .on.c0 .lbl{fill:var(--ch1)} .knob .on.c1 .lbl{fill:var(--ch2)} .knob .on.c2 .lbl{fill:var(--fg)}
 .knob .on.c0 .tick,.knob .on.c0 .leader{stroke:var(--ch1)} .knob .on.c1 .tick,.knob .on.c1 .leader{stroke:var(--ch2)}
-.card.off{opacity:.4}
 .btn{border:1px solid var(--line);background:var(--panel);min-height:44px;padding:0 16px;border-radius:10px;font-weight:600;cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .btn .dot{width:10px;height:10px;border-radius:50%;background:var(--bad)}
@@ -112,15 +117,22 @@ legend{font-weight:700;font-size:14px;margin-bottom:6px}
   <header>
     <h1>DualScope</h1>
     <span class="conn" id="conn"><i></i><span>Demo</span></span>
+    <span class="paused" id="pausedTag" hidden>PAUSED</span>
     <button class="icon" id="bSet" aria-label="Settings">⚙</button>
   </header>
 
-  <div class="cards">
-    <div class="card" style="--c:var(--ch1)"><div class="name" id="n0"></div><div class="val" id="v0">—</div><div class="range" id="r0"></div></div>
-    <div class="card" style="--c:var(--ch2)"><div class="name" id="n1"></div><div class="val" id="v1">—</div><div class="range" id="r1"></div></div>
+  <div class="chart" id="chart">
+    <section class="strip" id="strip0" style="--c:var(--ch1)">
+      <header class="sh"><span class="badge">CH1</span><span class="nm" id="n0"></span><span class="now"><span class="at" id="at0"></span><b id="v0">—</b></span></header>
+      <div class="plot"><canvas id="cv0"></canvas></div>
+      <footer class="sf"><span>MIN<b id="mn0">—</b></span><span class="sc" id="sc0"></span><span>MAX<b id="mx0">—</b></span></footer>
+    </section>
+    <section class="strip" id="strip1" style="--c:var(--ch2)">
+      <header class="sh"><span class="badge">CH2</span><span class="nm" id="n1"></span><span class="now"><span class="at" id="at1"></span><b id="v1">—</b></span></header>
+      <div class="plot"><canvas id="cv1"></canvas></div>
+      <footer class="sf"><span>MIN<b id="mn1">—</b></span><span class="sc" id="sc1"></span><span>MAX<b id="mx1">—</b></span></footer>
+    </section>
   </div>
-
-  <div class="chart" id="chart"><canvas id="cv"></canvas><span class="paused" id="pausedTag" hidden>PAUSED</span></div>
 
   <div class="controls" id="controls">
     <div class="side">
@@ -180,7 +192,7 @@ let toastT; function toast(m){ const e = $('#toast'); e.textContent = m; e.class
 let paused = false, pauseEnd = 0;
 function sync(){
   knobs.forEach(k => k.update());
-  [0,1].forEach(k => $('#v' + k).parentElement.classList.toggle('off', !visible().includes(k)));
+  [0,1].forEach(k => $('#strip' + k).hidden = !visible().includes(k));
   $('#bPause').textContent = paused ? 'Resume' : 'Pause'; $('#pausedTag').hidden = !paused;
   [0,1].forEach(k => $('#n' + k).textContent = st.ch[k].name);
   $('#bRec').classList.toggle('on', rec.on);
@@ -276,86 +288,93 @@ $('#bSave').onclick = () => {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
 };
 
-/* chart: one strip per channel, each scaled automatically */
-const cv = $('#cv'), ctx = cv.getContext('2d'), box = $('#chart');
-let W = 0, H = 0, dpr = 1, col = null, touchX = null, lo = new Float32Array(0), hi = new Float32Array(0);
-new ResizeObserver(() => { const r = box.getBoundingClientRect(); dpr = Math.min(devicePixelRatio || 1, 2);
-  W = Math.round(r.width); H = Math.round(r.height); cv.width = W*dpr; cv.height = H*dpr; lo = new Float32Array(W); hi = new Float32Array(W); }).observe(box);
+/* chart: one card per channel, each with its own canvas */
+const box = $('#chart'), cvs = [0,1].map(k => $('#cv' + k)), ctxs = cvs.map(c => c.getContext('2d')), dims = [{W:0, H:0}, {W:0, H:0}];
+let dpr = 1, col = null, touchX = null, lo = new Float32Array(0), hi = new Float32Array(0);
+const ro = new ResizeObserver(() => { dpr = Math.min(devicePixelRatio || 1, 2);
+  cvs.forEach((c, k) => { const r = c.parentElement.getBoundingClientRect(), d = dims[k]; d.W = Math.round(r.width); d.H = Math.round(r.height); c.width = d.W*dpr; c.height = d.H*dpr; });
+  const w = Math.max(dims[0].W, dims[1].W); if (lo.length !== w){ lo = new Float32Array(w); hi = new Float32Array(w); } });
+cvs.forEach(c => ro.observe(c.parentElement));
 const readCol = () => { const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
-  col = {line:g('--line'), dim:g('--dim'), fg:g('--fg'), panel:g('--panel'), c:[g('--ch1'), g('--ch2')], font:'11px ' + g('--f-num')}; };
+  col = {line:g('--line'), dim:g('--dim'), fg:g('--fg'), panel:g('--panel'), c:[g('--ch1'), g('--ch2')], font:'10.5px ' + g('--f-num')}; };
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => col = null);
 
 function niceStep(range){ const raw = range/3, p = 10 ** Math.floor(Math.log10(raw)), f = raw/p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+const divTxt = v => v < 1 ? `${+(v*1000).toPrecision(3)} mV/div` : `${+v.toPrecision(3)} V/div`;
+const valTxt = v => `${fmt(v)}<small>V</small>`;
 const scale = [{}, {}];
 function draw(){
   if (!col) readCol();
-  const span = st.win, t1 = paused ? pauseEnd : lastT(), t0 = t1 - span;
-  const i0 = Math.max(0, lowerBound(t0)), i1 = lowerBound(t1 + 1e-9), xOf = t => (t - t0)/span*W;
-  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H); ctx.font = col.font;
-  const vis = visible(), padB = 20, stripH = (H - padB)/vis.length;
-
+  const vis = visible(), span = st.win, t1 = paused ? pauseEnd : lastT(), t0 = t1 - span;
+  const i0 = Math.max(0, lowerBound(t0)), i1 = lowerBound(t1 + 1e-9);
   vis.forEach((k, n) => {
-    const top = n*stripH, sc = scale[k];
+    const {W, H} = dims[k]; if (!W || !H) return;
+    const ctx = ctxs[k], last = n === vis.length - 1, padB = last ? 18 : 0, ph = H - padB, sc = scale[k], xOf = t => (t - t0)/span*W;
+    ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H); ctx.font = col.font;
     // per-pixel min/max so long windows stay fast
-    lo.fill(Infinity); hi.fill(-Infinity); let mn = Infinity, mx = -Infinity;
+    lo.fill(Infinity, 0, W); hi.fill(-Infinity, 0, W); let mn = Infinity, mx = -Infinity;
     for (let i = i0; i < i1; i++){ const j = ix(i), x = Math.min(W-1, Math.max(0, Math.floor(xOf(T[j])))), v = val(k, j);
       if (v < lo[x]) lo[x] = v; if (v > hi[x]) hi[x] = v; if (v < mn) mn = v; if (v > mx) mx = v; }
-    // auto-scale with a little hysteresis so the axis doesn't jump around
     if (sc.vdiv !== st.vdiv){ sc.step = 0; sc.vdiv = st.vdiv; }
     if (isFinite(mn) && st.vdiv){ // fixed volts/div, centred on the signal
-      const step = VOLTS[st.vdiv][0], divs = Math.max(2, Math.round((stripH - 26)/40)), c = Math.round((mn + mx)/2/step)*step;
-      sc.step = step; sc.min = c - step*Math.floor(divs/2); sc.max = sc.min + step*divs; sc.wMin = mn; sc.wMax = mx;
-    } else if (isFinite(mn)){
+      const step = VOLTS[st.vdiv][0], divs = Math.max(2, Math.round((ph - 24)/38)), c = Math.round((mn + mx)/2/step)*step;
+      sc.step = step; sc.min = c - step*Math.floor(divs/2); sc.max = sc.min + step*divs;
+    } else if (isFinite(mn)){ // auto, with hysteresis so the axis doesn't jump around
       const need = Math.max(mx - mn, Math.abs(mx)*0.004, 0.002);
       if (!sc.step || mn < sc.min || mx > sc.max || need < (sc.max - sc.min)/5){
         const step = niceStep(need*1.3); sc.step = step; sc.min = Math.floor(mn/step)*step; sc.max = Math.ceil(mx/step)*step;
         if (sc.max - sc.min < step*2){ sc.min -= step/2; sc.max += step/2; } }
-      sc.wMin = mn; sc.wMax = mx;
     }
+    if (isFinite(mn)){ sc.wMin = mn; sc.wMax = mx; }
     if (!sc.step) return;
-    ctx.save(); ctx.beginPath(); ctx.rect(0, top, W, stripH); ctx.clip();
-    const yOf = v => top + 18 + (1 - (v - sc.min)/(sc.max - sc.min))*(stripH - 26);
-    // grid + labels
-    ctx.strokeStyle = col.line; ctx.lineWidth = 1; ctx.fillStyle = col.dim; ctx.textBaseline = 'middle'; ctx.beginPath();
+    const yOf = v => 12 + (1 - (v - sc.min)/(sc.max - sc.min))*(ph - 24);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, ph); ctx.clip();
+    // grid: volts horizontally, quarters of the time window vertically
+    ctx.strokeStyle = col.line; ctx.lineWidth = 1; ctx.beginPath();
     for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step){ const y = Math.round(yOf(v)) + .5; ctx.moveTo(0,y); ctx.lineTo(W,y); }
+    for (let q = 1; q < 4; q++){ const x = Math.round(W*q/4) + .5; ctx.moveTo(x, 0); ctx.lineTo(x, ph); }
     ctx.stroke();
-    if (n === 0 && vis.length === 2){ ctx.strokeStyle = col.line; ctx.beginPath(); ctx.moveTo(0, stripH + .5); ctx.lineTo(W, stripH + .5); ctx.stroke(); }
     // trace
     ctx.strokeStyle = col.c[k]; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.beginPath(); let on = false;
     for (let x = 0; x < W; x++){ if (hi[x] === -Infinity) continue;
       const a = yOf(hi[x]), b = yOf(lo[x]); on ? ctx.lineTo(x, a) : ctx.moveTo(x, a); on = true; if (b - a > 1) ctx.lineTo(x, b); }
     ctx.stroke();
-    for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step){ const l = fmt(v) + ' V', y = yOf(v) - 8;
-      ctx.fillStyle = col.panel; ctx.fillRect(3, y - 7, ctx.measureText(l).width + 6, 14); ctx.fillStyle = col.dim; ctx.fillText(l, 6, y); }
+    // voltage labels on a backing so they stay readable over the trace
+    ctx.textBaseline = 'middle';
+    for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step){ const l = fmt(v) + ' V', y = yOf(v), w = ctx.measureText(l).width;
+      ctx.fillStyle = col.panel; ctx.fillRect(4, y - 7, w + 6, 14); ctx.fillStyle = col.dim; ctx.fillText(l, 7, y); }
+    // touch crosshair: header shows the value under the finger
+    if (touchX != null && count){
+      const t = t0 + touchX/W*span, j = ix(Math.min(count - 1, lowerBound(t))), v = val(k, j), y = yOf(v);
+      ctx.strokeStyle = col.fg; ctx.globalAlpha = .55; ctx.beginPath(); ctx.moveTo(touchX + .5, 0); ctx.lineTo(touchX + .5, ph); ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.fillStyle = col.c[k]; ctx.beginPath(); ctx.arc(touchX, y, 4, 0, 7); ctx.fill(); ctx.strokeStyle = col.panel; ctx.lineWidth = 1.5; ctx.stroke();
+      $('#at' + k).textContent = clock(T[j]); $('#v' + k).innerHTML = valTxt(v);
+    }
     ctx.restore();
+    if (last){ // time axis
+      ctx.fillStyle = col.dim; ctx.textBaseline = 'alphabetic';
+      for (let i = 1; i <= 3; i++){ const x = W*i/4, lbl = '−' + ago(span*(1 - i/4)); ctx.fillText(lbl, x - ctx.measureText(lbl).width/2, H - 5); }
+      const nowL = paused ? clock(t1) : 'now'; ctx.fillText(nowL, W - ctx.measureText(nowL).width - 6, H - 5);
+    }
   });
-  // time axis
-  ctx.fillStyle = col.dim; ctx.textBaseline = 'alphabetic';
-  for (let i = 1; i <= 3; i++){ const x = W*i/4, lbl = '−' + ago(span*(1 - i/4)); ctx.fillText(lbl, x - ctx.measureText(lbl).width/2, H - 6); }
-  const nowL = paused ? clock(t1) : 'now'; ctx.fillText(nowL, W - ctx.measureText(nowL).width - 6, H - 6);
-
-  // touch readout
-  if (touchX != null && count){
-    const t = t0 + touchX/W*span, j = ix(Math.min(count - 1, lowerBound(t)));
-    ctx.strokeStyle = col.fg; ctx.globalAlpha = .6; ctx.beginPath(); ctx.moveTo(touchX + .5, 0); ctx.lineTo(touchX + .5, H - padB); ctx.stroke(); ctx.globalAlpha = 1;
-    const lines = [[clock(T[j]), col.fg], ...vis.map(k => [`${st.ch[k].name}  ${fmt(val(k, j))} V`, col.c[k]])];
-    const bw = Math.max(...lines.map(l => ctx.measureText(l[0]).width)) + 16, bx = touchX > W/2 ? touchX - bw - 8 : touchX + 8;
-    ctx.fillStyle = col.panel; ctx.strokeStyle = col.line; ctx.beginPath(); ctx.roundRect(bx, 8, bw, 10 + lines.length*16, 8); ctx.fill(); ctx.stroke();
-    ctx.textBaseline = 'top'; lines.forEach(([s, c], i) => { ctx.fillStyle = c; ctx.fillText(s, bx + 8, 15 + i*16); });
-  }
 }
-const touch = e => { const r = box.getBoundingClientRect(); touchX = Math.min(W - 1, Math.max(0, e.clientX - r.left)); };
+const touch = e => { const r = cvs[visible()[0]].getBoundingClientRect(); touchX = Math.min(r.width - 1, Math.max(0, e.clientX - r.left)); };
 box.addEventListener('pointerdown', e => { box.setPointerCapture(e.pointerId); touch(e); });
 box.addEventListener('pointermove', e => { if (touchX != null) touch(e); });
-['pointerup', 'pointercancel'].forEach(n => box.addEventListener(n, () => touchX = null));
+['pointerup', 'pointercancel'].forEach(n => box.addEventListener(n, () => { touchX = null; readouts(); }));
 
-/* readouts, 4 times a second */
+/* header and footer values, 4 times a second */
 function readouts(){
   [0,1].forEach(k => {
-    const t1 = lastT(), i0 = lowerBound(t1 - 0.3); let s = 0, n = 0;
-    for (let i = i0; i < count; i++){ s += val(k, ix(i)); n++; }
-    $('#v' + k).innerHTML = n ? `${fmt(s/n)}<small>V</small>` : '—';
-    const sc = scale[k]; $('#r' + k).textContent = sc.wMin != null ? `min ${fmt(sc.wMin)} · max ${fmt(sc.wMax)}` : '';
+    if (touchX == null){
+      const t1 = paused ? pauseEnd : lastT(), i0 = lowerBound(t1 - 0.3), i1 = lowerBound(t1 + 1e-9); let s = 0, n = 0;
+      for (let i = i0; i < i1; i++){ s += val(k, ix(i)); n++; }
+      $('#v' + k).innerHTML = n ? valTxt(s/n) : '—'; $('#at' + k).textContent = paused ? 'held' : '';
+    }
+    const sc = scale[k];
+    $('#mn' + k).textContent = sc.wMin != null ? fmt(sc.wMin) + ' V' : '—';
+    $('#mx' + k).textContent = sc.wMax != null ? fmt(sc.wMax) + ' V' : '—';
+    $('#sc' + k).textContent = sc.step ? (st.vdiv ? '' : 'AUTO · ') + divTxt(sc.step) : '';
   });
   sync();
 }
@@ -388,6 +407,6 @@ function demo(){
 if (location.protocol === 'http:') connect(); else demo();
 
 sync(); setInterval(readouts, 250); readouts();
-(function loop(){ if (W) draw(); requestAnimationFrame(loop); })();
+(function loop(){ draw(); requestAnimationFrame(loop); })();
 })();
 </script>
