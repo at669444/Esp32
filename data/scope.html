@@ -103,8 +103,8 @@ h1{margin:0;font:700 17px/1 var(--f-ui);letter-spacing:.02em}
 .plot::after{content:"";position:absolute;inset:0;pointer-events:none;
   background:radial-gradient(120% 140% at 50% 50%,transparent 55%,rgb(0 0 0/.35)),repeating-linear-gradient(0deg,rgb(0 0 0/.06) 0 1px,transparent 1px 3px);
   box-shadow:inset 0 3px 10px rgb(0 0 0/.55)}
-.sf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.cell{display:flex;align-items:center;gap:6px;min-width:0}
+.sf{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px}
+.cell{display:flex;align-items:center;gap:5px;min-width:0}
 .cell:nth-child(2){justify-content:center} .cell:last-child{justify-content:flex-end}
 .cap{font:700 9px/1 var(--f-ui);letter-spacing:.18em;color:var(--engrave);text-shadow:0 1px 0 rgb(255 255 255/.1)}
 .lcd.sm{padding:4px 7px 3px;font-size:11.5px;font-weight:600;color:var(--screen-text);overflow:hidden;text-overflow:ellipsis;min-width:0}
