@@ -20,16 +20,17 @@
 :root{
   --bg:#0d1117; --panel:#161c25; --line:#283241; --fg:#e8edf3; --dim:#8b97a8;
   --ch1:#ffc53d; --ch2:#3ad1e8; --ok:#3ddc84; --warn:#ffb020; --bad:#ff4d5e; --accent:#5aa9ff; --on-accent:#06121f;
+  --knob:#232a35; --knob-hi:#4d5868; --skirt:#141922; --engrave:#a9b4c4;
   --f-ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --f-num:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;
   color-scheme:dark;
 }
 @media (prefers-color-scheme: light){ :root:not([data-theme="dark"]){
   --bg:#f1f3f7; --panel:#ffffff; --line:#d4dae3; --fg:#141a22; --dim:#5d6878;
-  --ch1:#c47f00; --ch2:#0089a3; --ok:#14883e; --warn:#b26a00; --bad:#d21f32; --accent:#1f6fd6; --on-accent:#ffffff; color-scheme:light } }
+  --ch1:#c47f00; --ch2:#0089a3; --ok:#14883e; --warn:#b26a00; --bad:#d21f32; --accent:#1f6fd6; --on-accent:#ffffff; --knob:#cfd6df; --knob-hi:#ffffff; --skirt:#9aa5b4; --engrave:#3c4655; color-scheme:light } }
 :root[data-theme="light"]{
   --bg:#f1f3f7; --panel:#ffffff; --line:#d4dae3; --fg:#141a22; --dim:#5d6878;
-  --ch1:#c47f00; --ch2:#0089a3; --ok:#14883e; --warn:#b26a00; --bad:#d21f32; --accent:#1f6fd6; --on-accent:#ffffff; color-scheme:light }
+  --ch1:#c47f00; --ch2:#0089a3; --ok:#14883e; --warn:#b26a00; --bad:#d21f32; --accent:#1f6fd6; --on-accent:#ffffff; --knob:#cfd6df; --knob-hi:#ffffff; --skirt:#9aa5b4; --engrave:#3c4655; color-scheme:light }
 
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -61,11 +62,26 @@ h1{margin:0;font:700 17px/1 var(--f-ui);letter-spacing:.02em}
 .paused{position:absolute;top:8px;right:8px;font:600 11px/1 var(--f-ui);letter-spacing:.08em;padding:5px 7px;border-radius:6px;
   background:var(--bad);color:#fff}
 
-.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.seg{display:flex;flex:1 1 100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px}
-.seg button{flex:1;border:0;background:none;padding:9px 4px;border-radius:7px;font-weight:600;font-size:14px;color:var(--dim);cursor:pointer}
-.seg button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
-.controls .btn{flex:1}
+.controls{display:flex;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.side{display:flex;flex-direction:column;gap:8px;flex:0 0 118px}
+.dial{flex:1 1 auto;min-width:0;max-width:320px;margin:0 auto;display:block;touch-action:none;cursor:grab;outline:none}
+.dial:focus-visible .skirt{stroke:var(--accent);stroke-width:2.5}
+.dial .arc{fill:none;stroke:var(--line);stroke-width:1.5}
+.dial .tick{stroke:var(--dim);stroke-width:2.5;stroke-linecap:round}
+.dial .minor{fill:var(--dim)}
+.dial .leader{fill:none;stroke:var(--line);stroke-width:1.2}
+.dial .lbl{fill:var(--dim);font:600 12.5px var(--f-num);dominant-baseline:middle;transition:fill .2s}
+.dial .on .tick{stroke:var(--accent)} .dial .on .leader{stroke:var(--accent)}
+.dial .on .lbl{fill:var(--accent);font-weight:800}
+.dial .opt{cursor:pointer}
+.dial .skirt{fill:var(--skirt);stroke:var(--line);stroke-width:1}
+.dial .knurl{stroke:var(--knob-hi);stroke-width:1.4;opacity:.45}
+.dial .cap{stroke:var(--skirt);stroke-width:1}
+.dial .pointer{stroke:var(--accent);stroke-width:4;stroke-linecap:round}
+.dial .tip{fill:var(--accent)}
+.dial #rotor{transition:transform .28s cubic-bezier(.3,1.4,.5,1)}
+.dial .title{fill:var(--engrave);font:700 10px var(--f-ui);letter-spacing:.24em;text-anchor:middle}
+.dial .sub{fill:var(--dim);font:500 9px var(--f-ui);letter-spacing:.14em;text-anchor:middle}
 .btn{border:1px solid var(--line);background:var(--panel);min-height:44px;padding:0 16px;border-radius:10px;font-weight:600;cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .btn .dot{width:10px;height:10px;border-radius:50%;background:var(--bad)}
@@ -103,14 +119,21 @@ legend{font-weight:700;font-size:14px;margin-bottom:6px}
   <div class="chart" id="chart"><canvas id="cv"></canvas><span class="paused" id="pausedTag" hidden>PAUSED</span></div>
 
   <div class="controls">
-    <div class="seg" id="win" role="group" aria-label="Time shown">
-      <button data-s="10">10 s</button><button data-s="60">1 min</button><button data-s="600">10 min</button><button data-s="3600">1 h</button>
+    <svg class="dial" id="dial" viewBox="0 0 300 200" role="slider" tabindex="0" aria-label="Time shown on the chart" aria-valuemin="0" aria-valuemax="5">
+      <defs><radialGradient id="capG" cx="38%" cy="32%" r="80%"><stop offset="0" style="stop-color:var(--knob-hi)"/><stop offset="1" style="stop-color:var(--knob)"/></radialGradient></defs>
+      <text class="title" x="150" y="12">TIME BASE</text>
+      <g id="scale"></g>
+      <g id="rotor"><circle r="54" class="skirt"/><g id="knurl"></g><circle r="41" class="cap" fill="url(#capG)"/>
+        <line y1="-14" y2="-35" class="pointer"/><circle cy="-48" r="3.5" class="tip"/></g>
+      <text class="sub" x="150" y="194">PER SCREEN</text>
+    </svg>
+    <div class="side">
+      <button class="btn" id="bPause">Pause</button>
+      <button class="btn" id="bRec"><span class="dot"></span><span>Record</span></button>
+      <button class="btn primary" id="bSave" hidden>Save CSV</button>
     </div>
-    <button class="btn" id="bPause">Pause</button>
-    <button class="btn" id="bRec"><span class="dot"></span><span>Record</span></button>
-    <button class="btn primary" id="bSave" hidden>Save CSV</button>
   </div>
-  <p class="note" id="hint">Touch the chart to read exact values.</p>
+  <p class="note" id="hint">Turn the dial or tap a setting. Touch the chart to read exact values.</p>
 </div>
 
 <dialog id="dlg">
@@ -160,14 +183,52 @@ let toastT; function toast(m){ const e = $('#toast'); e.textContent = m; e.class
 /* controls */
 let paused = false, pauseEnd = 0;
 function sync(){
-  document.querySelectorAll('#win button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.s === st.win));
+  setDial();
   $('#bPause').textContent = paused ? 'Resume' : 'Pause'; $('#pausedTag').hidden = !paused;
   [0,1].forEach(k => $('#n' + k).textContent = st.ch[k].name);
   $('#bRec').classList.toggle('on', rec.on);
   $('#bRec').lastElementChild.textContent = rec.on ? 'Stop ' + mmss(recDur()) : 'Record';
   $('#bSave').hidden = rec.on || !rec.rows.length;
 }
-document.querySelectorAll('#win button').forEach(b => b.onclick = () => { st.win = +b.dataset.s; save(); sync(); });
+/* rotary time-base selector */
+const POS = [[10,'10 s'],[30,'30 s'],[60,'1 min'],[300,'5 min'],[600,'10 min'],[3600,'1 h']];
+const CX = 150, CY = 106, A0 = -125, AS = 50, NS = 'http://www.w3.org/2000/svg';
+const angOf = i => A0 + i*AS;
+const pt = (a, r) => [CX + r*Math.sin(a*Math.PI/180), CY - r*Math.cos(a*Math.PI/180)];
+const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+{
+  const sc = $('#scale'), [ax, ay] = pt(A0, 62), [bx, by] = pt(-A0, 62);
+  el('path', {class:'arc', d:`M${ax},${ay} A62,62 0 1 1 ${bx},${by}`}, sc);
+  POS.forEach(([, label], i) => {
+    const a = angOf(i), g = el('g', {class:'opt', 'data-i':i}, sc), dir = Math.sign(Math.sin(a*Math.PI/180));
+    const [t1x, t1y] = pt(a, 58), [t2x, t2y] = pt(a, 67), [l1x, l1y] = pt(a, 71), [l2x, l2y] = pt(a, 82);
+    el('line', {class:'tick', x1:t1x, y1:t1y, x2:t2x, y2:t2y}, g);
+    el('path', {class:'leader', d:`M${l1x},${l1y} L${l2x},${l2y} H${l2x + dir*14}`}, g);
+    el('text', {class:'lbl', x:l2x + dir*18, y:l2y, 'text-anchor':dir < 0 ? 'end' : 'start'}, g).textContent = label;
+    if (i < POS.length - 1) for (const f of [.25,.5,.75]){ const [mx, my] = pt(a + AS*f, 62); el('circle', {class:'minor', cx:mx, cy:my, r:f === .5 ? 1.6 : 1}, sc); }
+  });
+  const kn = $('#knurl');
+  for (let i = 0; i < 48; i++){ const a = i*7.5, [x1, y1] = [44*Math.sin(a*Math.PI/180), -44*Math.cos(a*Math.PI/180)], [x2, y2] = [52*Math.sin(a*Math.PI/180), -52*Math.cos(a*Math.PI/180)];
+    el('line', {class:'knurl', x1, y1, x2, y2}, kn); }
+}
+const dialIdx = () => { let b = 0; POS.forEach(([s], i) => { if (Math.abs(Math.log(s/st.win)) < Math.abs(Math.log(POS[b][0]/st.win))) b = i; }); return b; };
+function setDial(){
+  const i = dialIdx(), d = $('#dial');
+  $('#rotor').style.transform = `translate(${CX}px,${CY}px) rotate(${angOf(i)}deg)`;
+  d.querySelectorAll('.opt').forEach(g => g.classList.toggle('on', +g.dataset.i === i));
+  d.setAttribute('aria-valuenow', i); d.setAttribute('aria-valuetext', POS[i][1] + ' per screen');
+}
+function pick(i){ i = Math.max(0, Math.min(POS.length - 1, i)); if (POS[i][0] === st.win) return; st.win = POS[i][0]; save(); sync(); try { navigator.vibrate?.(8); } catch {} }
+{
+  const d = $('#dial'); let turning = false;
+  const fromPointer = e => { const r = d.getBoundingClientRect(), x = (e.clientX - r.left)*300/r.width - CX, y = (e.clientY - r.top)*200/r.height - CY;
+    if (Math.hypot(x, y) < 12) return; let a = Math.atan2(x, -y)*180/Math.PI; if (a > 155) a = -180; pick(Math.round((a - A0)/AS)); };
+  d.addEventListener('pointerdown', e => { turning = true; d.setPointerCapture(e.pointerId); d.style.cursor = 'grabbing'; fromPointer(e); });
+  d.addEventListener('pointermove', e => { if (turning) fromPointer(e); });
+  ['pointerup','pointercancel'].forEach(n => d.addEventListener(n, () => { turning = false; d.style.cursor = ''; }));
+  d.addEventListener('keydown', e => { const k = {ArrowRight:1, ArrowUp:1, ArrowLeft:-1, ArrowDown:-1}[e.key]; if (k){ e.preventDefault(); pick(dialIdx() + k); } });
+  d.addEventListener('wheel', e => { e.preventDefault(); pick(dialIdx() + (e.deltaY > 0 ? 1 : -1)); }, {passive:false});
+}
 $('#bPause').onclick = () => { paused = !paused; pauseEnd = lastT(); sync(); };
 
 $('#bSet').onclick = () => { [0,1].forEach(k => { $('#sName' + k).value = st.ch[k].name; $('#sMul' + k).value = st.ch[k].mult; }); $('#dlg').showModal(); };
