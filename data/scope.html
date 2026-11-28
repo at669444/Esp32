@@ -21,20 +21,33 @@
   --bg:#0d1117; --panel:#161c25; --line:#283241; --fg:#e8edf3; --dim:#8b97a8;
   --ch1:#ffc53d; --ch2:#3ad1e8; --ok:#3ddc84; --warn:#ffb020; --bad:#ff4d5e; --accent:#5aa9ff; --on-accent:#06121f;
   --knob:#232a35; --knob-hi:#4d5868; --skirt:#141922; --engrave:#a9b4c4;
+  --bg-art:linear-gradient(transparent,transparent); --wash:16%;
   --f-ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --f-num:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;
   color-scheme:dark;
 }
-@media (prefers-color-scheme: light){ :root:not([data-theme="dark"]){
+@media (prefers-color-scheme: light){ :root:not([data-theme="dark"]):not([data-theme="color"]){
   --bg:#f1f3f7; --panel:#ffffff; --line:#d4dae3; --fg:#141a22; --dim:#5d6878;
   --ch1:#c47f00; --ch2:#0089a3; --ok:#14883e; --warn:#b26a00; --bad:#d21f32; --accent:#1f6fd6; --on-accent:#ffffff; --knob:#cfd6df; --knob-hi:#ffffff; --skirt:#9aa5b4; --engrave:#3c4655; color-scheme:light } }
 :root[data-theme="light"]{
   --bg:#f1f3f7; --panel:#ffffff; --line:#d4dae3; --fg:#141a22; --dim:#5d6878;
   --ch1:#c47f00; --ch2:#0089a3; --ok:#14883e; --warn:#b26a00; --bad:#d21f32; --accent:#1f6fd6; --on-accent:#ffffff; --knob:#cfd6df; --knob-hi:#ffffff; --skirt:#9aa5b4; --engrave:#3c4655; color-scheme:light }
+:root[data-theme="dark"]{
+  --bg:#0d1117; --panel:#161c25; --line:#283241; --fg:#e8edf3; --dim:#8b97a8;
+  --ch1:#ffc53d; --ch2:#3ad1e8; --ok:#3ddc84; --warn:#ffb020; --bad:#ff4d5e; --accent:#5aa9ff; --on-accent:#06121f;
+  --knob:#232a35; --knob-hi:#4d5868; --skirt:#141922; --engrave:#a9b4c4; color-scheme:dark }
+/* Colourful: deep violet panel, saturated traces, tinted knobs */
+:root[data-theme="color"]{
+  --bg:#170f3a; --panel:#221858; --line:#3e3290; --fg:#f6f2ff; --dim:#b9aee8;
+  --ch1:#ffd23f; --ch2:#37f2c6; --ok:#5dff9b; --warn:#ffb347; --bad:#ff5c8a; --accent:#ff7ae0; --on-accent:#1a0f3d;
+  --knob:#3a2a92; --knob-hi:#a594ff; --skirt:#120a32; --engrave:#e2d9ff; --wash:34%;
+  --bg-art:radial-gradient(900px 500px at 10% -10%,#6a2bd955,transparent 60%),radial-gradient(800px 500px at 110% 20%,#ff3fa433,transparent 60%),radial-gradient(700px 600px at 50% 120%,#12c2e933,transparent 60%);
+  color-scheme:dark }
 
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html,body{background:var(--bg);color:var(--fg)}
+html{background:var(--bg)}
+body{background:var(--bg-art),var(--bg);background-attachment:fixed;color:var(--fg);min-height:100%}
 body{margin:0;font:15px/1.4 var(--f-ui);-webkit-tap-highlight-color:transparent}
 button,input{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -47,14 +60,19 @@ h1{margin:0;font:700 17px/1 var(--f-ui);letter-spacing:.02em}
 .conn{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--dim)}
 .conn i{width:8px;height:8px;border-radius:50%;background:var(--warn)}
 .conn.ok i{background:var(--ok)} .conn.bad i{background:var(--bad)}
-.icon{margin-left:auto;width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:19px}
+.mode{display:flex;margin-left:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:2px;gap:2px}
+.mode button{border:0;background:none;width:34px;height:34px;border-radius:8px;cursor:pointer;font-size:16px;color:var(--dim);line-height:1}
+.mode button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
+.mode button[data-t="color"][aria-pressed="true"]{background:linear-gradient(135deg,#ffd23f,#ff7ae0 50%,#37f2c6)}
+.sf .sc.over{color:var(--bad);border-color:var(--bad);font-weight:700}
+.icon{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:19px}
 
 .paused{font:700 10.5px/1 var(--f-ui);letter-spacing:.1em;padding:5px 7px;border-radius:6px;background:var(--bad);color:#fff}
 
 .chart{display:flex;flex-direction:column;gap:10px;height:min(66vh,560px);min-height:320px;touch-action:none;user-select:none}
 .strip{flex:1 1 0;min-height:0;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .sh{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);
-  background:linear-gradient(90deg,color-mix(in srgb,var(--c) 16%,var(--panel)),var(--panel) 70%)}
+  background:linear-gradient(90deg,color-mix(in srgb,var(--c) var(--wash),var(--panel)),var(--panel) 70%)}
 .badge{font:800 10.5px/1 var(--f-num);letter-spacing:.08em;padding:4px 6px;border-radius:5px;background:var(--c);color:var(--panel)}
 .nm{flex:1;min-width:0;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .now{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
@@ -118,6 +136,9 @@ legend{font-weight:700;font-size:14px;margin-bottom:6px}
     <h1>DualScope</h1>
     <span class="conn" id="conn"><i></i><span>Demo</span></span>
     <span class="paused" id="pausedTag" hidden>PAUSED</span>
+    <div class="mode" id="mode" role="group" aria-label="Display mode">
+      <button data-t="light" title="Light" aria-label="Light">☀</button><button data-t="dark" title="Dark" aria-label="Dark">☾</button><button data-t="color" title="Colourful" aria-label="Colourful">✦</button>
+    </div>
     <button class="icon" id="bSet" aria-label="Settings">⚙</button>
   </header>
 
@@ -153,7 +174,7 @@ legend{font-weight:700;font-size:14px;margin-bottom:6px}
     <fieldset><legend style="color:var(--ch2)">Channel 2</legend>
       <label class="f">Name<input id="sName1" maxlength="16"></label>
       <label class="f">Multiplier<input id="sMul1" type="number" step="any" min="0"></label></fieldset>
-    <p class="note">The 0–25 V voltage sensor module divides by 5, so its multiplier is 5. Use 1 for a direct connection.</p>
+    <p class="note">Each input reads −5 V to +5 V DC. Leave the multiplier at 1 to show volts at the input, or enter your sensor's ratio to show the real value.</p>
     <p style="text-align:right;margin:14px 0 0"><button class="btn primary">Done</button></p>
   </form>
 </dialog>
@@ -165,9 +186,10 @@ legend{font-weight:700;font-size:14px;margin-bottom:6px}
 const $ = s => document.querySelector(s);
 
 /* settings, remembered on this phone */
-const DEF = {win:60, vdiv:0, show:'both', ch:[{name:'Battery', mult:5}, {name:'5 V rail', mult:5}]};
-let st; try { st = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem('dualscope2') || '{}')); } catch { st = structuredClone(DEF); }
-const save = () => { try { localStorage.setItem('dualscope2', JSON.stringify(st)); } catch {} };
+const DEF = {win:60, vdiv:0, show:'both', theme:null, ch:[{name:'Input A', mult:1}, {name:'Input B', mult:1}]};
+const RANGE = 5; // inputs are ±5 V DC
+let st; try { st = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem('dualscope3') || '{}')); } catch { st = structuredClone(DEF); }
+const save = () => { try { localStorage.setItem('dualscope3', JSON.stringify(st)); } catch {} };
 
 /* sample history: ring buffer of raw pin voltages */
 const CAP = 1 << 20, MASK = CAP - 1;
@@ -199,12 +221,21 @@ function sync(){
   $('#bRec').lastElementChild.textContent = rec.on ? 'Stop ' + mmss(recDur()) : 'Record';
   $('#bSave').hidden = rec.on || !rec.rows.length;
 }
+/* display mode: light / dark / colourful (until chosen, follows the phone) */
+function applyTheme(){
+  if (st.theme) document.documentElement.dataset.theme = st.theme; else delete document.documentElement.dataset.theme;
+  const cur = st.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === cur));
+  col = null;
+}
+document.querySelectorAll('#mode button').forEach(b => b.onclick = () => { st.theme = b.dataset.t; save(); applyTheme(); });
+
 /* front-panel controls: three small rotary knobs */
 const NS = 'http://www.w3.org/2000/svg', RAD = Math.PI/180;
 const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
 const visible = () => st.show === 'ch1' ? [0] : st.show === 'ch2' ? [1] : [0,1];
 const TIMES = [[10,'10s'],[30,'30s'],[60,'1m'],[300,'5m'],[600,'10m'],[3600,'1h']];
-const VOLTS = [[0,'AUTO'],[0.01,'10m'],[0.05,'50m'],[0.2,'0.2'],[1,'1'],[5,'5']];
+const VOLTS = [[0,'AUTO'],[0.01,'10m'],[0.05,'50m'],[0.2,'0.2'],[1,'1'],['full','±5']];
 
 function makeControl(svg, n, get, set, posFromPoint, text){
   const pick = i => { i = Math.max(0, Math.min(n - 1, i)); if (i === get()) return; set(i); save(); sync(); try { navigator.vibrate?.(8); } catch {} };
@@ -297,7 +328,7 @@ const ro = new ResizeObserver(() => { dpr = Math.min(devicePixelRatio || 1, 2);
 cvs.forEach(c => ro.observe(c.parentElement));
 const readCol = () => { const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
   col = {line:g('--line'), dim:g('--dim'), fg:g('--fg'), panel:g('--panel'), c:[g('--ch1'), g('--ch2')], font:'10.5px ' + g('--f-num')}; };
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => col = null);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 function niceStep(range){ const raw = range/3, p = 10 ** Math.floor(Math.log10(raw)), f = raw/p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
 const divTxt = v => v < 1 ? `${+(v*1000).toPrecision(3)} mV/div` : `${+v.toPrecision(3)} V/div`;
@@ -316,14 +347,18 @@ function draw(){
     for (let i = i0; i < i1; i++){ const j = ix(i), x = Math.min(W-1, Math.max(0, Math.floor(xOf(T[j])))), v = val(k, j);
       if (v < lo[x]) lo[x] = v; if (v > hi[x]) hi[x] = v; if (v < mn) mn = v; if (v > mx) mx = v; }
     if (sc.vdiv !== st.vdiv){ sc.step = 0; sc.vdiv = st.vdiv; }
-    if (isFinite(mn) && st.vdiv){ // fixed volts/div, centred on the signal
+    const lim = RANGE*Math.max(st.ch[k].mult, 0);
+    if (VOLTS[st.vdiv][0] === 'full'){ // the whole input range
+      sc.step = lim/2; sc.min = -lim; sc.max = lim;
+    } else if (isFinite(mn) && st.vdiv){ // fixed volts/div, centred on the signal
       const step = VOLTS[st.vdiv][0], divs = Math.max(2, Math.round((ph - 24)/38)), c = Math.round((mn + mx)/2/step)*step;
       sc.step = step; sc.min = c - step*Math.floor(divs/2); sc.max = sc.min + step*divs;
     } else if (isFinite(mn)){ // auto, with hysteresis so the axis doesn't jump around
       const need = Math.max(mx - mn, Math.abs(mx)*0.004, 0.002);
       if (!sc.step || mn < sc.min || mx > sc.max || need < (sc.max - sc.min)/5){
         const step = niceStep(need*1.3); sc.step = step; sc.min = Math.floor(mn/step)*step; sc.max = Math.ceil(mx/step)*step;
-        if (sc.max - sc.min < step*2){ sc.min -= step/2; sc.max += step/2; } }
+        if (sc.max - sc.min < step*2){ sc.min -= step/2; sc.max += step/2; }
+        sc.min = Math.max(sc.min, -lim); sc.max = Math.min(sc.max, lim); } // never zoom out past the ±5 V input range
     }
     if (isFinite(mn)){ sc.wMin = mn; sc.wMax = mx; }
     if (!sc.step) return;
@@ -334,6 +369,7 @@ function draw(){
     for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step){ const y = Math.round(yOf(v)) + .5; ctx.moveTo(0,y); ctx.lineTo(W,y); }
     for (let q = 1; q < 4; q++){ const x = Math.round(W*q/4) + .5; ctx.moveTo(x, 0); ctx.lineTo(x, ph); }
     ctx.stroke();
+    if (sc.min < 0 && sc.max > 0){ const y = Math.round(yOf(0)) + .5; ctx.strokeStyle = col.dim; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]); }
     // trace
     ctx.strokeStyle = col.c[k]; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.beginPath(); let on = false;
     for (let x = 0; x < W; x++){ if (hi[x] === -Infinity) continue;
@@ -341,7 +377,7 @@ function draw(){
     ctx.stroke();
     // voltage labels on a backing so they stay readable over the trace
     ctx.textBaseline = 'middle';
-    for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step){ const l = fmt(v) + ' V', y = yOf(v), w = ctx.measureText(l).width;
+    for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step){ const l = (Math.abs(v) < sc.step/1e3 ? 0 : v).toFixed(Math.max(0, Math.ceil(-Math.log10(sc.step) + 1e-9))) + ' V', y = yOf(v), w = ctx.measureText(l).width;
       ctx.fillStyle = col.panel; ctx.fillRect(4, y - 7, w + 6, 14); ctx.fillStyle = col.dim; ctx.fillText(l, 7, y); }
     // touch crosshair: header shows the value under the finger
     if (touchX != null && count){
@@ -374,7 +410,9 @@ function readouts(){
     const sc = scale[k];
     $('#mn' + k).textContent = sc.wMin != null ? fmt(sc.wMin) + ' V' : '—';
     $('#mx' + k).textContent = sc.wMax != null ? fmt(sc.wMax) + ' V' : '—';
-    $('#sc' + k).textContent = sc.step ? (st.vdiv ? '' : 'AUTO · ') + divTxt(sc.step) : '';
+    const lim = RANGE*st.ch[k].mult, over = sc.wMax > lim*1.001 || sc.wMin < -lim*1.001, e = $('#sc' + k);
+    e.classList.toggle('over', over);
+    e.textContent = over ? 'OVER ±' + fmt(lim) + ' V' : !sc.step ? '' : VOLTS[st.vdiv][0] === 'full' ? `FULL ±${+lim.toPrecision(3)} V` : (st.vdiv ? '' : 'AUTO · ') + divTxt(sc.step);
   });
   sync();
 }
@@ -395,10 +433,10 @@ function connect(){
   ws.onclose = () => { setConn('bad', 'Reconnecting…'); setTimeout(connect, 2000); };
 }
 function demo(){
-  // 12 V battery feeding a 5 V regulator; a load switches on for 2 s every 7 s
+  // A: slow bipolar swing with a step every 7 s; B: negative DC level with ripple that dips on the same step
   let t = 0, f = 0; const dt = 1/125;
   const step = () => { const ph = t % 7, load = ph > 4.6 && ph < 6.6 ? 1 : 0; f += (load - f)*0.02; const n = () => Math.random() - .5;
-    push(t, (12.62 - 0.42*f - 0.03*Math.sin(t/23) + n()*0.008)/5, (5.02 - 0.035*f + 0.012*Math.sin(9.42*t) + n()*0.004)/5); t += dt; };
+    push(t, 2.6*Math.sin(2*Math.PI*t/30) + 0.8*f + n()*0.01, -1.65 - 0.35*f + 0.03*Math.sin(9.42*t) + n()*0.006); t += dt; };
   while (t < 120) step();
   const start = performance.now()/1000 - t; clockOffset = Date.now()/1000 - t;
   setInterval(() => { const now = performance.now()/1000 - start; while (t < now) step(); }, 50);
@@ -406,7 +444,7 @@ function demo(){
 }
 if (location.protocol === 'http:') connect(); else demo();
 
-sync(); setInterval(readouts, 250); readouts();
+applyTheme(); sync(); setInterval(readouts, 250); readouts();
 (function loop(){ draw(); requestAnimationFrame(loop); })();
 })();
 </script>
