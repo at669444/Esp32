@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DualScope Logger</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="theme-color" content="#0d1117">
+<!--
+  DualScope Logger - simple 2-channel DC voltage viewer / logger for ESP32-S3 + ADS1115.
+  Self-contained (no CDN): works on the ESP32 access point without internet.
+
+  WebSocket ws://<esp>/ws, ESP32 -> phone, either format:
+    binary : repeated 12-byte little-endian records [uint32 t_ms][float32 ch1_V][float32 ch2_V]
+    text   : {"t":123456,"a":2.512,"b":1.004}
+  Values are the voltages at the ADS1115 pins; the page multiplies them by each channel's
+  "multiplier" setting. When not served by the ESP32 the page shows simulated data.
+-->
+<style>
+/* Layout: one card per channel (header: name + live value, plot, footer: min / scale / max), then a row of knobs. */
+:root{
+  --bg:#0d1117; --panel:#161c25; --line:#283241; --fg:#e8edf3; --dim:#8b97a8;
+  --ch1:#ffc53d; --ch2:#3ad1e8; --ok:#3ddc84; --warn:#ffb020; --bad:#ff4d5e; --accent:#5aa9ff; --on-accent:#06121f;
+  --knob:#232a35; --knob-hi:#4d5868; --skirt:#141922; --engrave:#a9b4c4;
+  --bg-art:linear-gradient(transparent,transparent); --wash:16%;
+  --f-ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --f-num:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: light){ :root:not([data-theme="dark"]):not([data-theme="color"]){
+  --bg:#f1f3f7; --panel:#ffffff; --line:#d4dae3; --fg:#141a22; --dim:#5d6878;
+  --ch1:#c47f00; --ch2:#0089a3; --ok:#14883e; --warn:#b26a00; --bad:#d21f32; --accent:#1f6fd6; --on-accent:#ffffff; --knob:#cfd6df; --knob-hi:#ffffff; --skirt:#9aa5b4; --engrave:#3c4655; color-scheme:light } }
+:root[data-theme="light"]{
+  --bg:#f1f3f7; --panel:#ffffff; --line:#d4dae3; --fg:#141a22; --dim:#5d6878;
+  --ch1:#c47f00; --ch2:#0089a3; --ok:#14883e; --warn:#b26a00; --bad:#d21f32; --accent:#1f6fd6; --on-accent:#ffffff; --knob:#cfd6df; --knob-hi:#ffffff; --skirt:#9aa5b4; --engrave:#3c4655; color-scheme:light }
+:root[data-theme="dark"]{
+  --bg:#0d1117; --panel:#161c25; --line:#283241; --fg:#e8edf3; --dim:#8b97a8;
+  --ch1:#ffc53d; --ch2:#3ad1e8; --ok:#3ddc84; --warn:#ffb020; --bad:#ff4d5e; --accent:#5aa9ff; --on-accent:#06121f;
+  --knob:#232a35; --knob-hi:#4d5868; --skirt:#141922; --engrave:#a9b4c4; color-scheme:dark }
+/* Colourful: deep violet panel, saturated traces, tinted knobs */
+:root[data-theme="color"]{
+  --bg:#170f3a; --panel:#221858; --line:#3e3290; --fg:#f6f2ff; --dim:#b9aee8;
+  --ch1:#ffd23f; --ch2:#37f2c6; --ok:#5dff9b; --warn:#ffb347; --bad:#ff5c8a; --accent:#ff7ae0; --on-accent:#1a0f3d;
+  --knob:#3a2a92; --knob-hi:#a594ff; --skirt:#120a32; --engrave:#e2d9ff; --wash:34%;
+  --bg-art:radial-gradient(900px 500px at 10% -10%,#6a2bd955,transparent 60%),radial-gradient(800px 500px at 110% 20%,#ff3fa433,transparent 60%),radial-gradient(700px 600px at 50% 120%,#12c2e933,transparent 60%);
+  color-scheme:dark }
+
+/* Industrial instrument skin: metal bezels, recessed screens and LCD readouts */
+:root{ --bezel-hi:#30363f; --bezel-lo:#1b1f25; --bezel-edge:#07090c; --screw:#68717e; --screen:#060a08; --screen-grid:#18261d; --screen-axis:#2d4636; --screen-text:#86a690; --lcd:#040607; --glow:7; }
+@media (prefers-color-scheme: light){ :root:not([data-theme="dark"]):not([data-theme="color"]){ --bezel-hi:#e9ecef; --bezel-lo:#c1c7cf; --bezel-edge:#8b94a0; --screw:#8e97a3; --screen:#dde5d3; --screen-grid:#c0cbb2; --screen-axis:#93a383; --screen-text:#47543d; --lcd:#d0dac3; --glow:0; } }
+:root[data-theme="light"]{ --bezel-hi:#e9ecef; --bezel-lo:#c1c7cf; --bezel-edge:#8b94a0; --screw:#8e97a3; --screen:#dde5d3; --screen-grid:#c0cbb2; --screen-axis:#93a383; --screen-text:#47543d; --lcd:#d0dac3; --glow:0; }
+:root[data-theme="dark"]{ --bezel-hi:#30363f; --bezel-lo:#1b1f25; --bezel-edge:#07090c; --screw:#68717e; --screen:#060a08; --screen-grid:#18261d; --screen-axis:#2d4636; --screen-text:#86a690; --lcd:#040607; --glow:7; }
+:root[data-theme="color"]{ --bezel-hi:#3d2f8c; --bezel-lo:#22184f; --bezel-edge:#0c0628; --screw:#9384e6; --screen:#0a0620; --screen-grid:#221a56; --screen-axis:#3b2f8c; --screen-text:#ad9fe6; --lcd:#070417; --glow:9; }
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{background:var(--bg)}
+body{background:var(--bg-art),var(--bg);background-attachment:fixed;color:var(--fg);min-height:100%}
+body{margin:0;font:15px/1.4 var(--f-ui);-webkit-tap-highlight-color:transparent}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.app{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;max-width:900px;margin:0 auto;padding-block:12px 24px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+
+header{display:flex;align-items:center;gap:10px}
+h1{margin:0;font:700 17px/1 var(--f-ui);letter-spacing:.02em}
+.conn{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--dim)}
+.conn i{width:8px;height:8px;border-radius:50%;background:var(--warn)}
+.conn.ok i{background:var(--ok)} .conn.bad i{background:var(--bad)}
+@media (max-width:400px){ .pd{display:none} .sh .led{display:none} h1{font-size:15px} .conn span{display:none} .mode button{width:30px} header{gap:7px} }
+.mode{display:flex;margin-left:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:2px;gap:2px}
+.mode button{border:0;background:none;width:34px;height:34px;border-radius:8px;cursor:pointer;font-size:16px;color:var(--dim);line-height:1}
+.mode button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
+.mode button[data-t="color"][aria-pressed="true"]{background:linear-gradient(135deg,#ffd23f,#ff7ae0 50%,#37f2c6)}
+.icon{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:19px}
+
+.paused{font:700 10.5px/1 var(--f-ui);letter-spacing:.1em;padding:5px 7px;border-radius:6px;background:var(--bad);color:#fff}
+
+.chart{display:flex;flex-direction:column;gap:10px;height:min(68vh,580px);min-height:340px;touch-action:none;user-select:none}
+.bezel{position:relative;border:1px solid var(--bezel-edge);border-radius:7px;
+  background:repeating-linear-gradient(90deg,rgb(255 255 255/.025) 0 1px,transparent 1px 3px),linear-gradient(180deg,var(--bezel-hi),var(--bezel-lo));
+  box-shadow:inset 0 1px 0 rgb(255 255 255/.16),inset 0 -1px 0 rgb(0 0 0/.3),0 2px 8px rgb(0 0 0/.28)}
+.bezel::before{content:"";position:absolute;inset:5px;pointer-events:none;
+  --s:radial-gradient(circle at 50% 50%,var(--bezel-hi) 0 1.2px,var(--screw) 1.6px 3px,var(--bezel-edge) 3.4px,transparent 4px);
+  background:var(--s) 0 0/8px 8px no-repeat,var(--s) 100% 0/8px 8px no-repeat,var(--s) 0 100%/8px 8px no-repeat,var(--s) 100% 100%/8px 8px no-repeat}
+.strip{flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:7px;padding:9px 16px 9px}
+.sh{display:flex;align-items:center;gap:8px;min-width:0}
+.led{flex:none;width:9px;height:9px;border-radius:50%;background:var(--c);border:1px solid var(--bezel-edge);
+  box-shadow:0 0 6px var(--c),inset 0 -1px 2px rgb(0 0 0/.35)}
+.strip.over .led{background:var(--bad);box-shadow:0 0 8px var(--bad);animation:blink .8s steps(2) infinite}
+/* left: channel id and scale share one face */
+.badge,.scale{font:800 12px/1 var(--f-num);letter-spacing:.06em;white-space:nowrap}
+.badge{flex:none;padding:6px 7px 5px;border-radius:3px;background:var(--c);color:#111;box-shadow:inset 0 -1px 0 rgb(0 0 0/.25)}
+.lcd{background:var(--lcd);border:1px solid var(--bezel-edge);border-radius:4px;box-shadow:inset 0 2px 5px rgb(0 0 0/.55),0 1px 0 rgb(255 255 255/.12);
+  font-family:var(--f-num);font-variant-numeric:tabular-nums;white-space:nowrap}
+.scale{display:flex;align-items:center;gap:6px;padding:5px 7px 5px;color:var(--c);text-shadow:0 0 6px color-mix(in srgb,var(--c) 45%,transparent)}
+.scale.over{color:var(--bad);text-shadow:0 0 6px var(--bad)}
+.lc{font:700 7.5px/1 var(--f-ui);letter-spacing:.16em;color:var(--screen-text);opacity:.8;text-shadow:none}
+.nm{flex:1;min-width:0;font:700 11px/1 var(--f-ui);letter-spacing:.16em;text-transform:uppercase;color:var(--engrave);
+  text-shadow:0 1px 0 rgb(255 255 255/.1),0 -1px 0 rgb(0 0 0/.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* right: min / actual / max, smaller */
+.read{flex:none;display:flex;margin-left:auto}
+.rd{display:flex;flex-direction:column;align-items:flex-end;gap:3px;padding:4px 7px 4px}
+.rd + .rd{border-left:1px solid var(--bezel-edge)}
+.rd span:last-child,.rd b{font:600 12px/1 var(--f-num);color:var(--screen-text)}
+.rd b{font-weight:800;font-size:13px;color:var(--c);text-shadow:0 0 6px color-mix(in srgb,var(--c) 55%,transparent)}
+.rd b small{font-size:.75em;margin-left:2px;color:var(--screen-text)}
+@media (max-width:520px){ .nm{display:none} .sh{gap:6px} .rd{padding:4px 5px}
+  .badge,.scale{font-size:11px;letter-spacing:.02em} .badge{padding:5px 5px 4px} .scale{padding:5px 5px;gap:4px}
+  .rd span:last-child{font-size:11px} .rd b{font-size:12px} .strip{padding-inline:12px} }
+.scale{min-width:0} .pd{font-style:normal} .scale span:last-child{overflow:hidden;text-overflow:ellipsis}
+.plot{position:relative;flex:1;min-height:0;border-radius:4px;overflow:hidden;background:var(--screen);border:1px solid var(--bezel-edge);
+  box-shadow:inset 0 0 0 1px rgb(255 255 255/.04),0 1px 0 rgb(255 255 255/.14)}
+.plot canvas{position:absolute;inset:0;width:100%;height:100%}
+.plot::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(120% 140% at 50% 50%,transparent 55%,rgb(0 0 0/.35)),repeating-linear-gradient(0deg,rgb(0 0 0/.06) 0 1px,transparent 1px 3px);
+  box-shadow:inset 0 3px 10px rgb(0 0 0/.55)}
+
+.controls{display:flex;flex-wrap:wrap;gap:8px 6px;align-items:center;justify-content:space-around;padding:12px 14px}
+.side{display:flex;gap:8px;flex:1 1 100%}
+.side .btn{flex:1}
+@media (min-width:700px){ .side{flex:0 0 112px;flex-direction:column} }
+.knob{display:block;flex:1 1 96px;min-width:0;max-width:170px;touch-action:none;cursor:pointer;outline:none}
+.knob:focus-visible .skirt{stroke:var(--accent);stroke-width:2}
+.title{fill:var(--engrave);font:700 8.5px var(--f-ui);letter-spacing:.22em;text-anchor:middle}
+.arc{fill:none;stroke:var(--line);stroke-width:1.2}
+.tick{stroke:var(--dim);stroke-width:2;stroke-linecap:round}
+.minor{fill:var(--dim)}
+.leader{fill:none;stroke:var(--line);stroke-width:1}
+.lbl{fill:var(--dim);font:600 9px var(--f-num);dominant-baseline:middle;transition:fill .2s}
+.on .tick,.on .leader{stroke:var(--accent)}
+.on .lbl{fill:var(--accent);font-weight:800}
+.skirt{fill:var(--skirt);stroke:var(--line);stroke-width:1}
+.knurl{stroke:var(--knob-hi);stroke-width:1.1;opacity:.45}
+.cap{stroke:var(--skirt);stroke-width:.8}
+.pointer{stroke:var(--accent);stroke-width:2.6;stroke-linecap:round}
+.tip{fill:var(--accent)}
+.rotor{transition:transform .28s cubic-bezier(.3,1.4,.5,1)}
+.knob .on.c0 .lbl{fill:var(--ch1)} .knob .on.c1 .lbl{fill:var(--ch2)} .knob .on.c2 .lbl{fill:var(--fg)}
+.knob .on.c0 .tick,.knob .on.c0 .leader{stroke:var(--ch1)} .knob .on.c1 .tick,.knob .on.c1 .leader{stroke:var(--ch2)}
+.btn{border:1px solid var(--line);background:var(--panel);min-height:44px;padding:0 16px;border-radius:10px;font-weight:600;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.btn .dot{width:10px;height:10px;border-radius:50%;background:var(--bad)}
+.btn.on{border-color:var(--bad);color:var(--bad)}
+.btn.on .dot{animation:blink 1s steps(2) infinite}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+@keyframes blink{50%{opacity:.2}}
+.note{font-size:13px;color:var(--dim);margin:0}
+
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--fg);padding:18px;width:min(420px,calc(100vw - 32px))}
+dialog::backdrop{background:rgb(0 0 0/.5)}
+dialog h2{margin:0 0 12px;font-size:17px}
+fieldset{border:0;padding:0;margin:0 0 14px;display:grid;gap:8px}
+legend{font-weight:700;font-size:14px;margin-bottom:6px}
+.f{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;gap:8px;font-size:14px;color:var(--dim)}
+.f input{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);
+  padding:9px 14px;border-radius:9px;font-weight:600;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.show{opacity:1}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+
+<div class="app">
+  <header>
+    <h1>DualScope</h1>
+    <span class="conn" id="conn"><i></i><span>Demo</span></span>
+    <span class="paused" id="pausedTag" hidden>PAUSED</span>
+    <div class="mode" id="mode" role="group" aria-label="Display mode">
+      <button data-t="light" title="Light" aria-label="Light">☀</button><button data-t="dark" title="Dark" aria-label="Dark">☾</button><button data-t="color" title="Colourful" aria-label="Colourful">✦</button>
+    </div>
+    <button class="icon" id="bSet" aria-label="Settings">⚙</button>
+  </header>
+
+  <div class="chart" id="chart">
+    <section class="strip bezel" id="strip0" style="--c:var(--ch1)">
+      <header class="sh"><i class="led"></i><span class="badge">CH1</span>
+        <span class="lcd scale"><span class="lc" id="scc0">AUTO</span><span id="sc0"></span></span>
+        <span class="nm" id="n0"></span>
+        <span class="lcd read">
+          <span class="rd"><span class="lc">MIN</span><span id="mn0">—</span></span>
+          <span class="rd"><span class="lc" id="at0">NOW</span><b id="v0">—</b></span>
+          <span class="rd"><span class="lc">MAX</span><span id="mx0">—</span></span>
+        </span></header>
+      <div class="plot"><canvas id="cv0"></canvas></div>
+    </section>
+    <section class="strip bezel" id="strip1" style="--c:var(--ch2)">
+      <header class="sh"><i class="led"></i><span class="badge">CH2</span>
+        <span class="lcd scale"><span class="lc" id="scc1">AUTO</span><span id="sc1"></span></span>
+        <span class="nm" id="n1"></span>
+        <span class="lcd read">
+          <span class="rd"><span class="lc">MIN</span><span id="mn1">—</span></span>
+          <span class="rd"><span class="lc" id="at1">NOW</span><b id="v1">—</b></span>
+          <span class="rd"><span class="lc">MAX</span><span id="mx1">—</span></span>
+        </span></header>
+      <div class="plot"><canvas id="cv1"></canvas></div>
+    </section>
+  </div>
+
+  <div class="controls bezel" id="controls">
+    <div class="side">
+      <button class="btn" id="bPause">Pause</button>
+      <button class="btn" id="bRec"><span class="dot"></span><span>Record</span></button>
+      <button class="btn primary" id="bSave" hidden>Save CSV</button>
+    </div>
+  </div>
+  <p class="note" id="hint">Turn a knob or tap a setting. Touch the chart to read exact values.</p>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog">
+    <h2>Settings</h2>
+    <fieldset><legend style="color:var(--ch1)">Channel 1</legend>
+      <label class="f">Name<input id="sName0" maxlength="16"></label>
+      <label class="f">Multiplier<input id="sMul0" type="number" step="any" min="0"></label></fieldset>
+    <fieldset><legend style="color:var(--ch2)">Channel 2</legend>
+      <label class="f">Name<input id="sName1" maxlength="16"></label>
+      <label class="f">Multiplier<input id="sMul1" type="number" step="any" min="0"></label></fieldset>
+    <p class="note">Each input reads −5 V to +5 V DC. Leave the multiplier at 1 to show volts at the input, or enter your sensor's ratio to show the real value.</p>
+    <p style="text-align:right;margin:14px 0 0"><button class="btn primary">Done</button></p>
+  </form>
+</dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+
+/* settings, remembered on this phone */
+const DEF = {win:60, vdiv:0, show:'both', theme:null, ch:[{name:'Input A', mult:1}, {name:'Input B', mult:1}]};
+const RANGE = 5; // inputs are ±5 V DC
+let st; try { st = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem('dualscope3') || '{}')); } catch { st = structuredClone(DEF); }
+const save = () => { try { localStorage.setItem('dualscope3', JSON.stringify(st)); } catch {} };
+
+/* sample history: ring buffer of raw pin voltages */
+const CAP = 1 << 20, MASK = CAP - 1;
+const T = new Float64Array(CAP), V = [new Float32Array(CAP), new Float32Array(CAP)];
+let head = 0, count = 0, clockOffset = Date.now()/1000;
+const ix = i => (head - count + i + CAP) & MASK;
+const lastT = () => count ? T[(head - 1) & MASK] : 0;
+const val = (k, j) => V[k][j] * st.ch[k].mult;
+function lowerBound(t){ let lo = 0, hi = count; while (lo < hi){ const m = (lo + hi) >> 1; if (T[ix(m)] < t) lo = m + 1; else hi = m; } return lo; }
+function push(t, a, b){
+  T[head] = t; V[0][head] = a; V[1][head] = b; head = (head + 1) & MASK; if (count < CAP) count++;
+  if (rec.on) recFeed(t, a, b);
+}
+
+/* formatting */
+const fmt = v => !isFinite(v) ? '—' : v.toFixed(Math.abs(v) >= 100 ? 1 : Math.abs(v) >= 10 ? 2 : 3);
+const clock = t => new Date((t + clockOffset)*1000).toTimeString().slice(0, 8);
+const ago = s => s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${+(s/60).toFixed(1)} min` : `${+(s/3600).toFixed(1)} h`;
+let toastT; function toast(m){ const e = $('#toast'); e.textContent = m; e.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('show'), 1800); }
+
+/* controls */
+let paused = false, pauseEnd = 0;
+function sync(){
+  knobs.forEach(k => k.update());
+  [0,1].forEach(k => $('#strip' + k).hidden = !visible().includes(k));
+  $('#bPause').textContent = paused ? 'Resume' : 'Pause'; $('#pausedTag').hidden = !paused;
+  [0,1].forEach(k => $('#n' + k).textContent = st.ch[k].name);
+  $('#bRec').classList.toggle('on', rec.on);
+  $('#bRec').lastElementChild.textContent = rec.on ? 'Stop ' + mmss(recDur()) : 'Record';
+  $('#bSave').hidden = rec.on || !rec.rows.length;
+}
+/* display mode: light / dark / colourful (until chosen, follows the phone) */
+function applyTheme(){
+  if (st.theme) document.documentElement.dataset.theme = st.theme; else delete document.documentElement.dataset.theme;
+  const cur = st.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === cur));
+  col = null;
+}
+document.querySelectorAll('#mode button').forEach(b => b.onclick = () => { st.theme = b.dataset.t; save(); applyTheme(); });
+
+/* front-panel controls: three small rotary knobs */
+const NS = 'http://www.w3.org/2000/svg', RAD = Math.PI/180;
+const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+const visible = () => st.show === 'ch1' ? [0] : st.show === 'ch2' ? [1] : [0,1];
+const TIMES = [[10,'10s'],[30,'30s'],[60,'1m'],[300,'5m'],[600,'10m'],[3600,'1h']];
+const VOLTS = [[0,'AUTO'],[0.01,'10m'],[0.05,'50m'],[0.2,'0.2'],[1,'1'],['full','±5']];
+
+function makeControl(svg, n, get, set, posFromPoint, text){
+  const pick = i => { i = Math.max(0, Math.min(n - 1, i)); if (i === get()) return; set(i); save(); sync(); try { navigator.vibrate?.(8); } catch {} };
+  let drag = false;
+  const at = e => { const r = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal, i = posFromPoint((e.clientX - r.left)*vb.width/r.width, (e.clientY - r.top)*vb.height/r.height); if (i != null) pick(i); };
+  svg.addEventListener('pointerdown', e => { drag = true; svg.setPointerCapture(e.pointerId); at(e); });
+  svg.addEventListener('pointermove', e => { if (drag) at(e); });
+  ['pointerup','pointercancel'].forEach(t => svg.addEventListener(t, () => drag = false));
+  svg.addEventListener('keydown', e => { const k = {ArrowRight:1, ArrowUp:1, ArrowLeft:-1, ArrowDown:-1}[e.key]; if (k){ e.preventDefault(); pick(get() + k); } });
+  svg.addEventListener('wheel', e => { e.preventDefault(); pick(get() + (e.deltaY > 0 ? 1 : -1)); }, {passive:false});
+  return () => { svg.querySelectorAll('[data-i]').forEach(g => g.classList.toggle('on', +g.dataset.i === get())); svg.setAttribute('aria-valuenow', get()); svg.setAttribute('aria-valuetext', text(get())); };
+}
+
+let gradN = 0;
+// Knob with its scale on the upper half circle: positions spread from 9 o'clock to 3 o'clock.
+function knob(title, opts, get, set, cls){
+  const CX = 60, CY = 60, A0 = -90, AS = 180/(opts.length - 1), id = 'capG' + (gradN++);
+  const pt = (a, r) => [CX + r*Math.sin(a*RAD), CY - r*Math.cos(a*RAD)];
+  const svg = el('svg', {class:'knob', viewBox:'0 0 120 80', role:'slider', tabindex:0, 'aria-label':title, 'aria-valuemin':0, 'aria-valuemax':opts.length - 1}, document.createDocumentFragment());
+  const gr = el('radialGradient', {id, cx:'38%', cy:'32%', r:'80%'}, el('defs', {}, svg));
+  el('stop', {offset:0, style:'stop-color:var(--knob-hi)'}, gr); el('stop', {offset:1, style:'stop-color:var(--knob)'}, gr);
+  el('text', {class:'title', x:CX, y:8}, svg).textContent = title;
+  el('path', {class:'arc', d:`M${CX-23},${CY} A23,23 0 0 1 ${CX+23},${CY}`}, svg);
+  opts.forEach(([, label], i) => {
+    const a = A0 + i*AS, g = el('g', {'data-i':i}, svg), sn = Math.sin(a*RAD);
+    if (cls) g.setAttribute('class', cls[i]);
+    const side = Math.abs(sn) < 0.4 ? 0 : Math.sign(sn);
+    const [t1x, t1y] = pt(a, 21), [t2x, t2y] = pt(a, 25.5), [l1x, l1y] = pt(a, 27.5), [l2x, l2y] = pt(a, 32), [tx, ty] = pt(a, side ? 34.5 : 37);
+    el('line', {class:'tick', x1:t1x, y1:t1y, x2:t2x, y2:t2y}, g);
+    el('line', {class:'leader', x1:l1x, y1:l1y, x2:l2x, y2:l2y}, g);
+    el('text', {class:'lbl', x:tx, y:ty, 'text-anchor':side < 0 ? 'end' : side > 0 ? 'start' : 'middle'}, g).textContent = label;
+    if (i < opts.length - 1){ const [mx, my] = pt(a + AS/2, 23); el('circle', {class:'minor', cx:mx, cy:my, r:.9}, svg); }
+  });
+  const rot = el('g', {class:'rotor'}, svg);
+  el('circle', {class:'skirt', r:18}, rot);
+  for (let i = 0; i < 32; i++){ const a = i*11.25*RAD; el('line', {class:'knurl', x1:13.8*Math.sin(a), y1:-13.8*Math.cos(a), x2:17.2*Math.sin(a), y2:-17.2*Math.cos(a)}, rot); }
+  el('circle', {class:'cap', r:13, fill:`url(#${id})`}, rot);
+  el('line', {class:'pointer', y1:-3.5, y2:-10}, rot); el('circle', {class:'tip', cy:-15.5, r:1.6}, rot);
+  $('#controls').insertBefore(svg, $('.side'));
+  const mark = makeControl(svg, opts.length, get, set, (x, y) => {
+    x -= CX; y -= CY; if (Math.hypot(x, y) < 5) return null;
+    const a = Math.max(A0, Math.min(-A0, Math.atan2(x, -y)/RAD)); return Math.round((a - A0)/AS); }, i => opts[i][1]);
+  return {update(){ rot.style.transform = `translate(${CX}px,${CY}px) rotate(${A0 + get()*AS}deg)`; mark(); }};
+}
+
+const nearest = (list, v) => { let b = 0; list.forEach(([x], i) => { if (Math.abs(Math.log((x || 1e-9)/(v || 1e-9))) < Math.abs(Math.log((list[b][0] || 1e-9)/(v || 1e-9)))) b = i; }); return b; };
+const SHOW = ['ch1', 'both', 'ch2'];
+const knobs = [
+  knob('VOLTS/DIV', VOLTS, () => Math.min(VOLTS.length - 1, st.vdiv | 0), i => st.vdiv = i),
+  knob('TIME/SCREEN', TIMES, () => nearest(TIMES, st.win), i => st.win = TIMES[i][0]),
+];
+knobs.push(knob('CHANNELS', [[0,'CH1'],[0,'BOTH'],[0,'CH2']], () => Math.max(0, SHOW.indexOf(st.show)), i => st.show = SHOW[i], ['c0','c2','c1']));
+$('#bPause').onclick = () => { paused = !paused; pauseEnd = lastT(); sync(); };
+
+$('#bSet').onclick = () => { [0,1].forEach(k => { $('#sName' + k).value = st.ch[k].name; $('#sMul' + k).value = st.ch[k].mult; }); $('#dlg').showModal(); };
+$('#dlg').addEventListener('close', () => {
+  [0,1].forEach(k => { st.ch[k].name = $('#sName' + k).value.trim() || `Channel ${k+1}`;
+    const m = parseFloat($('#sMul' + k).value); if (m > 0) st.ch[k].mult = m; });
+  save(); sync();
+});
+
+/* recorder: one row every 0.1 s (average of the samples in it) */
+const rec = {on:false, rows:[], acc:null};
+const recDur = () => rec.rows.length ? rec.rows[rec.rows.length-1][0] - rec.rows[0][0] : 0;
+const mmss = s => { s = Math.floor(s); const h = Math.floor(s/3600), m = Math.floor(s/60)%60; return (h ? h + ':' : '') + String(m).padStart(2,'0') + ':' + String(s%60).padStart(2,'0'); };
+function recFeed(t, a, b){
+  const q = rec.acc || (rec.acc = {t, a:0, b:0, n:0}); q.a += a; q.b += b; q.n++;
+  if (t - q.t >= 0.1){ rec.rows.push([t, q.a/q.n*st.ch[0].mult, q.b/q.n*st.ch[1].mult]); rec.acc = null; }
+}
+$('#bRec').onclick = () => {
+  if (!rec.on){ rec.rows = []; rec.acc = null; rec.on = true; toast('Recording started'); }
+  else { rec.on = false; toast(`Recorded ${mmss(recDur())}`); }
+  sync();
+};
+$('#bSave').onclick = () => {
+  const c = st.ch, t0 = rec.rows[0][0];
+  const lines = [`time_s,clock,${c[0].name},${c[1].name}`].concat(rec.rows.map(([t, a, b]) =>
+    `${(t - t0).toFixed(2)},${new Date((t + clockOffset)*1000).toISOString()},${a.toFixed(4)},${b.toFixed(4)}`));
+  const url = URL.createObjectURL(new Blob([lines.join('\n')], {type:'text/csv'}));
+  const a = document.createElement('a'); a.href = url; a.download = `dualscope_${new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')}.csv`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+};
+
+/* chart: one card per channel, each with its own canvas */
+const box = $('#chart'), cvs = [0,1].map(k => $('#cv' + k)), ctxs = cvs.map(c => c.getContext('2d')), dims = [{W:0, H:0}, {W:0, H:0}];
+let dpr = 1, col = null, touchX = null, lo = new Float32Array(0), hi = new Float32Array(0);
+const ro = new ResizeObserver(() => { dpr = Math.min(devicePixelRatio || 1, 2);
+  cvs.forEach((c, k) => { const r = c.parentElement.getBoundingClientRect(), d = dims[k]; d.W = Math.round(r.width); d.H = Math.round(r.height); c.width = d.W*dpr; c.height = d.H*dpr; });
+  const w = Math.max(dims[0].W, dims[1].W); if (lo.length !== w){ lo = new Float32Array(w); hi = new Float32Array(w); } });
+cvs.forEach(c => ro.observe(c.parentElement));
+const readCol = () => { const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
+  col = {line:g('--line'), dim:g('--dim'), fg:g('--fg'), panel:g('--panel'), scr:g('--screen'), grid:g('--screen-grid'), axis:g('--screen-axis'), txt:g('--screen-text'), glow:+g('--glow') || 0, c:[g('--ch1'), g('--ch2')], font:'10.5px ' + g('--f-num')}; };
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+
+function niceStep(range){ const raw = range/3, p = 10 ** Math.floor(Math.log10(raw)), f = raw/p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+const divTxt = v => (v < 1 ? `${+(v*1000).toPrecision(3)} mV` : `${+v.toPrecision(3)} V`) + '<i class="pd">/div</i>';
+const valTxt = v => `${fmt(v)}<small>V</small>`;
+const scale = [{}, {}];
+function draw(){
+  if (!col) readCol();
+  const vis = visible(), span = st.win, t1 = paused ? pauseEnd : lastT(), t0 = t1 - span;
+  const i0 = Math.max(0, lowerBound(t0)), i1 = lowerBound(t1 + 1e-9);
+  vis.forEach((k, n) => {
+    const {W, H} = dims[k]; if (!W || !H) return;
+    const ctx = ctxs[k], last = n === vis.length - 1, padB = last ? 18 : 0, ph = H - padB, sc = scale[k], xOf = t => (t - t0)/span*W;
+    ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H); ctx.font = col.font;
+    // per-pixel min/max so long windows stay fast
+    lo.fill(Infinity, 0, W); hi.fill(-Infinity, 0, W); let mn = Infinity, mx = -Infinity;
+    for (let i = i0; i < i1; i++){ const j = ix(i), x = Math.min(W-1, Math.max(0, Math.floor(xOf(T[j])))), v = val(k, j);
+      if (v < lo[x]) lo[x] = v; if (v > hi[x]) hi[x] = v; if (v < mn) mn = v; if (v > mx) mx = v; }
+    if (sc.vdiv !== st.vdiv){ sc.step = 0; sc.vdiv = st.vdiv; }
+    const lim = RANGE*Math.max(st.ch[k].mult, 0);
+    if (VOLTS[st.vdiv][0] === 'full'){ // the whole input range
+      sc.step = lim/2; sc.min = -lim; sc.max = lim;
+    } else if (isFinite(mn) && st.vdiv){ // fixed volts/div, centred on the signal
+      const step = VOLTS[st.vdiv][0], divs = Math.max(2, Math.round((ph - 24)/38)), c = Math.round((mn + mx)/2/step)*step;
+      sc.step = step; sc.min = c - step*Math.floor(divs/2); sc.max = sc.min + step*divs;
+    } else if (isFinite(mn)){ // auto, with hysteresis so the axis doesn't jump around
+      const need = Math.max(mx - mn, Math.abs(mx)*0.004, 0.002);
+      if (!sc.step || mn < sc.min || mx > sc.max || need < (sc.max - sc.min)/5){
+        const step = niceStep(need*1.3); sc.step = step; sc.min = Math.floor(mn/step)*step; sc.max = Math.ceil(mx/step)*step;
+        if (sc.max - sc.min < step*2){ sc.min -= step/2; sc.max += step/2; }
+        sc.min = Math.max(sc.min, -lim); sc.max = Math.min(sc.max, lim); } // never zoom out past the ±5 V input range
+    }
+    if (isFinite(mn)){ sc.wMin = mn; sc.wMax = mx; }
+    if (!sc.step) return;
+    const yOf = v => 12 + (1 - (v - sc.min)/(sc.max - sc.min))*(ph - 24);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, ph); ctx.clip();
+    // graticule: dotted volt lines, 8 time divisions, ruler ticks along the edges, dashed 0 V
+    ctx.lineWidth = 1; ctx.strokeStyle = col.grid; ctx.setLineDash([1, 3]); ctx.beginPath();
+    for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step){ const y = Math.round(yOf(v)) + .5; ctx.moveTo(0,y); ctx.lineTo(W,y); }
+    for (let q = 1; q < 8; q++){ const x = Math.round(W*q/8) + .5; ctx.moveTo(x, 0); ctx.lineTo(x, ph); }
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = col.axis; ctx.beginPath();
+    for (let q = 0; q <= 40; q++){ const x = Math.round(W*q/40) + .5, h = q % 5 ? 3 : 6; ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.moveTo(x, ph); ctx.lineTo(x, ph - h); }
+    for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step/5){ const y = Math.round(yOf(v)) + .5, h = Math.abs((v - sc.min)/sc.step - Math.round((v - sc.min)/sc.step)) < 1e-6 ? 6 : 3; ctx.moveTo(W, y); ctx.lineTo(W - h, y); }
+    ctx.stroke();
+    if (sc.min < 0 && sc.max > 0){ const y = Math.round(yOf(0)) + .5; ctx.strokeStyle = col.axis; ctx.setLineDash([6, 3]); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]); }
+    // trace
+    ctx.strokeStyle = col.c[k]; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.shadowColor = col.c[k]; ctx.shadowBlur = col.glow; ctx.beginPath(); let on = false;
+    for (let x = 0; x < W; x++){ if (hi[x] === -Infinity) continue;
+      const a = yOf(hi[x]), b = yOf(lo[x]); on ? ctx.lineTo(x, a) : ctx.moveTo(x, a); on = true; if (b - a > 1) ctx.lineTo(x, b); }
+    ctx.stroke(); ctx.shadowBlur = 0;
+    // voltage labels on a backing so they stay readable over the trace
+    ctx.textBaseline = 'middle';
+    for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step){ const l = (Math.abs(v) < sc.step/1e3 ? 0 : v).toFixed(Math.max(0, Math.ceil(-Math.log10(sc.step) + 1e-9))) + ' V', y = yOf(v), w = ctx.measureText(l).width;
+      ctx.fillStyle = col.scr; ctx.fillRect(4, y - 7, w + 6, 14); ctx.fillStyle = col.txt; ctx.fillText(l, 7, y); }
+    // touch crosshair: header shows the value under the finger
+    if (touchX != null && count){
+      const t = t0 + touchX/W*span, j = ix(Math.min(count - 1, lowerBound(t))), v = val(k, j), y = yOf(v);
+      ctx.strokeStyle = col.txt; ctx.globalAlpha = .8; ctx.beginPath(); ctx.moveTo(touchX + .5, 0); ctx.lineTo(touchX + .5, ph); ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.fillStyle = col.c[k]; ctx.beginPath(); ctx.arc(touchX, y, 4, 0, 7); ctx.fill(); ctx.strokeStyle = col.scr; ctx.lineWidth = 1.5; ctx.stroke();
+      $('#at' + k).textContent = clock(T[j]); $('#v' + k).innerHTML = valTxt(v);
+    }
+    ctx.restore();
+    if (last){ // time axis
+      ctx.fillStyle = col.txt; ctx.textBaseline = 'alphabetic';
+      for (let i = 1; i <= 3; i++){ const x = W*i/4, lbl = '−' + ago(span*(1 - i/4)); ctx.fillText(lbl, x - ctx.measureText(lbl).width/2, H - 5); }
+      const nowL = paused ? clock(t1) : 'now'; ctx.fillText(nowL, W - ctx.measureText(nowL).width - 6, H - 5);
+    }
+  });
+}
+const touch = e => { const r = cvs[visible()[0]].getBoundingClientRect(); touchX = Math.min(r.width - 1, Math.max(0, e.clientX - r.left)); };
+box.addEventListener('pointerdown', e => { box.setPointerCapture(e.pointerId); touch(e); });
+box.addEventListener('pointermove', e => { if (touchX != null) touch(e); });
+['pointerup', 'pointercancel'].forEach(n => box.addEventListener(n, () => { touchX = null; readouts(); }));
+
+/* header and footer values, 4 times a second */
+function readouts(){
+  [0,1].forEach(k => {
+    if (touchX == null){
+      const t1 = paused ? pauseEnd : lastT(), i0 = lowerBound(t1 - 0.3), i1 = lowerBound(t1 + 1e-9); let s = 0, n = 0;
+      for (let i = i0; i < i1; i++){ s += val(k, ix(i)); n++; }
+      $('#v' + k).innerHTML = n ? valTxt(s/n) : '—'; $('#at' + k).textContent = paused ? 'HELD' : 'NOW';
+    }
+    const sc = scale[k];
+    $('#mn' + k).textContent = sc.wMin != null ? fmt(sc.wMin) : '—';
+    $('#mx' + k).textContent = sc.wMax != null ? fmt(sc.wMax) : '—';
+    const lim = RANGE*st.ch[k].mult, over = sc.wMax > lim*1.001 || sc.wMin < -lim*1.001, e = $('#sc' + k);
+    e.parentElement.classList.toggle('over', over); $('#strip' + k).classList.toggle('over', over);
+    e.innerHTML = over ? '>±' + +lim.toPrecision(3) + ' V' : !sc.step ? '' : VOLTS[st.vdiv][0] === 'full' ? `±${+lim.toPrecision(3)} V` : divTxt(sc.step);
+    $('#scc' + k).textContent = over ? 'OVER' : VOLTS[st.vdiv][0] === 'full' ? 'FULL' : st.vdiv ? 'FIXED' : 'AUTO';
+  });
+  sync();
+}
+
+/* data source: ESP32 WebSocket, or simulated data in a preview */
+let ws = null;
+function setConn(cls, text){ const c = $('#conn'); c.className = 'conn ' + cls; c.lastElementChild.textContent = text; }
+function connect(){
+  setConn('', 'Connecting…');
+  ws = new WebSocket(`ws://${location.host}/ws`); ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { count = 0; clockOffset = null; setConn('ok', 'Live'); };
+  ws.onmessage = e => {
+    const add = (ms, a, b) => { const t = ms/1000; if (clockOffset == null) clockOffset = Date.now()/1000 - t; push(t, a, b); };
+    if (typeof e.data === 'string'){ try { const m = JSON.parse(e.data); if (m.t != null) add(m.t, m.a, m.b); } catch {} return; }
+    const d = new DataView(e.data);
+    for (let o = 0; o + 12 <= d.byteLength; o += 12) add(d.getUint32(o, true), d.getFloat32(o+4, true), d.getFloat32(o+8, true));
+  };
+  ws.onclose = () => { setConn('bad', 'Reconnecting…'); setTimeout(connect, 2000); };
+}
+function demo(){
+  // A: slow bipolar swing with a step every 7 s; B: negative DC level with ripple that dips on the same step
+  let t = 0, f = 0; const dt = 1/125;
+  const step = () => { const ph = t % 7, load = ph > 4.6 && ph < 6.6 ? 1 : 0; f += (load - f)*0.02; const n = () => Math.random() - .5;
+    push(t, 2.6*Math.sin(2*Math.PI*t/30) + 0.8*f + n()*0.01, -1.65 - 0.35*f + 0.03*Math.sin(9.42*t) + n()*0.006); t += dt; };
+  while (t < 120) step();
+  const start = performance.now()/1000 - t; clockOffset = Date.now()/1000 - t;
+  setInterval(() => { const now = performance.now()/1000 - start; while (t < now) step(); }, 50);
+  setConn('', 'Demo data');
+}
+if (location.protocol === 'http:') connect(); else demo();
+
+applyTheme(); sync(); setInterval(readouts, 250); readouts();
+(function loop(){ draw(); requestAnimationFrame(loop); })();
+})();
+</script>
