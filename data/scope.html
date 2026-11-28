@@ -44,6 +44,13 @@
   --bg-art:radial-gradient(900px 500px at 10% -10%,#6a2bd955,transparent 60%),radial-gradient(800px 500px at 110% 20%,#ff3fa433,transparent 60%),radial-gradient(700px 600px at 50% 120%,#12c2e933,transparent 60%);
   color-scheme:dark }
 
+/* Industrial instrument skin: metal bezels, recessed screens and LCD readouts */
+:root{ --bezel-hi:#30363f; --bezel-lo:#1b1f25; --bezel-edge:#07090c; --screw:#68717e; --screen:#060a08; --screen-grid:#18261d; --screen-axis:#2d4636; --screen-text:#86a690; --lcd:#040607; --glow:7; }
+@media (prefers-color-scheme: light){ :root:not([data-theme="dark"]):not([data-theme="color"]){ --bezel-hi:#e9ecef; --bezel-lo:#c1c7cf; --bezel-edge:#8b94a0; --screw:#8e97a3; --screen:#dde5d3; --screen-grid:#c0cbb2; --screen-axis:#93a383; --screen-text:#47543d; --lcd:#d0dac3; --glow:0; } }
+:root[data-theme="light"]{ --bezel-hi:#e9ecef; --bezel-lo:#c1c7cf; --bezel-edge:#8b94a0; --screw:#8e97a3; --screen:#dde5d3; --screen-grid:#c0cbb2; --screen-axis:#93a383; --screen-text:#47543d; --lcd:#d0dac3; --glow:0; }
+:root[data-theme="dark"]{ --bezel-hi:#30363f; --bezel-lo:#1b1f25; --bezel-edge:#07090c; --screw:#68717e; --screen:#060a08; --screen-grid:#18261d; --screen-axis:#2d4636; --screen-text:#86a690; --lcd:#040607; --glow:7; }
+:root[data-theme="color"]{ --bezel-hi:#3d2f8c; --bezel-lo:#22184f; --bezel-edge:#0c0628; --screw:#9384e6; --screen:#0a0620; --screen-grid:#221a56; --screen-axis:#3b2f8c; --screen-text:#ad9fe6; --lcd:#070417; --glow:9; }
+
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html{background:var(--bg)}
@@ -64,30 +71,47 @@ h1{margin:0;font:700 17px/1 var(--f-ui);letter-spacing:.02em}
 .mode button{border:0;background:none;width:34px;height:34px;border-radius:8px;cursor:pointer;font-size:16px;color:var(--dim);line-height:1}
 .mode button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
 .mode button[data-t="color"][aria-pressed="true"]{background:linear-gradient(135deg,#ffd23f,#ff7ae0 50%,#37f2c6)}
-.sf .sc.over{color:var(--bad);border-color:var(--bad);font-weight:700}
 .icon{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:19px}
 
 .paused{font:700 10.5px/1 var(--f-ui);letter-spacing:.1em;padding:5px 7px;border-radius:6px;background:var(--bad);color:#fff}
 
-.chart{display:flex;flex-direction:column;gap:10px;height:min(66vh,560px);min-height:320px;touch-action:none;user-select:none}
-.strip{flex:1 1 0;min-height:0;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
-.sh{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);
-  background:linear-gradient(90deg,color-mix(in srgb,var(--c) var(--wash),var(--panel)),var(--panel) 70%)}
-.badge{font:800 10.5px/1 var(--f-num);letter-spacing:.08em;padding:4px 6px;border-radius:5px;background:var(--c);color:var(--panel)}
-.nm{flex:1;min-width:0;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.now{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
-.at{font:11px var(--f-num);color:var(--dim)}
-.now b{font:700 24px/1 var(--f-num);font-variant-numeric:tabular-nums;color:var(--c)}
-.now small{font-size:.55em;color:var(--dim);margin-left:3px;font-weight:600}
-.plot{position:relative;flex:1;min-height:0}
+.chart{display:flex;flex-direction:column;gap:10px;height:min(68vh,580px);min-height:340px;touch-action:none;user-select:none}
+.bezel{position:relative;border:1px solid var(--bezel-edge);border-radius:7px;
+  background:repeating-linear-gradient(90deg,rgb(255 255 255/.025) 0 1px,transparent 1px 3px),linear-gradient(180deg,var(--bezel-hi),var(--bezel-lo));
+  box-shadow:inset 0 1px 0 rgb(255 255 255/.16),inset 0 -1px 0 rgb(0 0 0/.3),0 2px 8px rgb(0 0 0/.28)}
+.bezel::before{content:"";position:absolute;inset:5px;pointer-events:none;
+  --s:radial-gradient(circle at 50% 50%,var(--bezel-hi) 0 1.2px,var(--screw) 1.6px 3px,var(--bezel-edge) 3.4px,transparent 4px);
+  background:var(--s) 0 0/8px 8px no-repeat,var(--s) 100% 0/8px 8px no-repeat,var(--s) 0 100%/8px 8px no-repeat,var(--s) 100% 100%/8px 8px no-repeat}
+.strip{flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:7px;padding:9px 16px 9px}
+.sh{display:flex;align-items:center;gap:9px;min-width:0}
+.led{flex:none;width:9px;height:9px;border-radius:50%;background:var(--c);border:1px solid var(--bezel-edge);
+  box-shadow:0 0 6px var(--c),inset 0 -1px 2px rgb(0 0 0/.35)}
+.strip.over .led{background:var(--bad);box-shadow:0 0 8px var(--bad);animation:blink .8s steps(2) infinite}
+.badge{flex:none;font:800 10.5px/1 var(--f-num);letter-spacing:.1em;padding:4px 6px 3px;border-radius:3px;background:var(--c);color:#111;
+  box-shadow:inset 0 -1px 0 rgb(0 0 0/.25)}
+.nm{flex:1;min-width:0;font:700 12px/1 var(--f-ui);letter-spacing:.16em;text-transform:uppercase;color:var(--engrave);
+  text-shadow:0 1px 0 rgb(255 255 255/.1),0 -1px 0 rgb(0 0 0/.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lcd{background:var(--lcd);border:1px solid var(--bezel-edge);border-radius:4px;box-shadow:inset 0 2px 5px rgb(0 0 0/.55),0 1px 0 rgb(255 255 255/.12);
+  font-family:var(--f-num);font-variant-numeric:tabular-nums;white-space:nowrap}
+.now{display:flex;align-items:baseline;gap:8px;padding:5px 9px 4px;min-width:118px;justify-content:flex-end}
+.at{font:10.5px var(--f-num);color:var(--screen-text)}
+.now b{font:700 23px/1 var(--f-num);letter-spacing:.04em;color:var(--c);text-shadow:0 0 8px color-mix(in srgb,var(--c) 55%,transparent)}
+.now small{font-size:.5em;color:var(--screen-text);margin-left:3px}
+.plot{position:relative;flex:1;min-height:0;border-radius:4px;overflow:hidden;background:var(--screen);border:1px solid var(--bezel-edge);
+  box-shadow:inset 0 0 0 1px rgb(255 255 255/.04),0 1px 0 rgb(255 255 255/.14)}
 .plot canvas{position:absolute;inset:0;width:100%;height:100%}
-.sf{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 12px;border-top:1px solid var(--line);
-  font:11px var(--f-num);color:var(--dim);white-space:nowrap}
-.sf b{color:var(--fg);font-weight:600;margin-left:5px;font-variant-numeric:tabular-nums}
-.sf .sc{padding:2px 7px;border:1px solid var(--line);border-radius:5px;overflow:hidden;text-overflow:ellipsis}
+.plot::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(120% 140% at 50% 50%,transparent 55%,rgb(0 0 0/.35)),repeating-linear-gradient(0deg,rgb(0 0 0/.06) 0 1px,transparent 1px 3px);
+  box-shadow:inset 0 3px 10px rgb(0 0 0/.55)}
+.sf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cell{display:flex;align-items:center;gap:6px;min-width:0}
+.cell:nth-child(2){justify-content:center} .cell:last-child{justify-content:flex-end}
+.cap{font:700 9px/1 var(--f-ui);letter-spacing:.18em;color:var(--engrave);text-shadow:0 1px 0 rgb(255 255 255/.1)}
+.lcd.sm{padding:4px 7px 3px;font-size:11.5px;font-weight:600;color:var(--screen-text);overflow:hidden;text-overflow:ellipsis;min-width:0}
 
-.controls{display:flex;flex-wrap:wrap;gap:8px 6px;align-items:center;justify-content:space-around;background:var(--panel);
-  border:1px solid var(--line);border-radius:12px;padding:10px 8px}
+.lcd.sm.over{color:var(--bad);text-shadow:0 0 6px var(--bad)}
+
+.controls{display:flex;flex-wrap:wrap;gap:8px 6px;align-items:center;justify-content:space-around;padding:12px 14px}
 .side{display:flex;gap:8px;flex:1 1 100%}
 .side .btn{flex:1}
 @media (min-width:700px){ .side{flex:0 0 112px;flex-direction:column} }
@@ -143,19 +167,29 @@ legend{font-weight:700;font-size:14px;margin-bottom:6px}
   </header>
 
   <div class="chart" id="chart">
-    <section class="strip" id="strip0" style="--c:var(--ch1)">
-      <header class="sh"><span class="badge">CH1</span><span class="nm" id="n0"></span><span class="now"><span class="at" id="at0"></span><b id="v0">—</b></span></header>
+    <section class="strip bezel" id="strip0" style="--c:var(--ch1)">
+      <header class="sh"><i class="led"></i><span class="badge">CH1</span><span class="nm" id="n0"></span>
+        <span class="lcd now"><span class="at" id="at0"></span><b id="v0">—</b></span></header>
       <div class="plot"><canvas id="cv0"></canvas></div>
-      <footer class="sf"><span>MIN<b id="mn0">—</b></span><span class="sc" id="sc0"></span><span>MAX<b id="mx0">—</b></span></footer>
+      <footer class="sf">
+        <div class="cell"><span class="cap">MIN</span><span class="lcd sm" id="mn0">—</span></div>
+        <div class="cell"><span class="cap" id="scc0">SCALE</span><span class="lcd sm" id="sc0"></span></div>
+        <div class="cell"><span class="cap">MAX</span><span class="lcd sm" id="mx0">—</span></div>
+      </footer>
     </section>
-    <section class="strip" id="strip1" style="--c:var(--ch2)">
-      <header class="sh"><span class="badge">CH2</span><span class="nm" id="n1"></span><span class="now"><span class="at" id="at1"></span><b id="v1">—</b></span></header>
+    <section class="strip bezel" id="strip1" style="--c:var(--ch2)">
+      <header class="sh"><i class="led"></i><span class="badge">CH2</span><span class="nm" id="n1"></span>
+        <span class="lcd now"><span class="at" id="at1"></span><b id="v1">—</b></span></header>
       <div class="plot"><canvas id="cv1"></canvas></div>
-      <footer class="sf"><span>MIN<b id="mn1">—</b></span><span class="sc" id="sc1"></span><span>MAX<b id="mx1">—</b></span></footer>
+      <footer class="sf">
+        <div class="cell"><span class="cap">MIN</span><span class="lcd sm" id="mn1">—</span></div>
+        <div class="cell"><span class="cap" id="scc1">SCALE</span><span class="lcd sm" id="sc1"></span></div>
+        <div class="cell"><span class="cap">MAX</span><span class="lcd sm" id="mx1">—</span></div>
+      </footer>
     </section>
   </div>
 
-  <div class="controls" id="controls">
+  <div class="controls bezel" id="controls">
     <div class="side">
       <button class="btn" id="bPause">Pause</button>
       <button class="btn" id="bRec"><span class="dot"></span><span>Record</span></button>
@@ -327,7 +361,7 @@ const ro = new ResizeObserver(() => { dpr = Math.min(devicePixelRatio || 1, 2);
   const w = Math.max(dims[0].W, dims[1].W); if (lo.length !== w){ lo = new Float32Array(w); hi = new Float32Array(w); } });
 cvs.forEach(c => ro.observe(c.parentElement));
 const readCol = () => { const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
-  col = {line:g('--line'), dim:g('--dim'), fg:g('--fg'), panel:g('--panel'), c:[g('--ch1'), g('--ch2')], font:'10.5px ' + g('--f-num')}; };
+  col = {line:g('--line'), dim:g('--dim'), fg:g('--fg'), panel:g('--panel'), scr:g('--screen'), grid:g('--screen-grid'), axis:g('--screen-axis'), txt:g('--screen-text'), glow:+g('--glow') || 0, c:[g('--ch1'), g('--ch2')], font:'10.5px ' + g('--f-num')}; };
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 function niceStep(range){ const raw = range/3, p = 10 ** Math.floor(Math.log10(raw)), f = raw/p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
@@ -364,31 +398,35 @@ function draw(){
     if (!sc.step) return;
     const yOf = v => 12 + (1 - (v - sc.min)/(sc.max - sc.min))*(ph - 24);
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, ph); ctx.clip();
-    // grid: volts horizontally, quarters of the time window vertically
-    ctx.strokeStyle = col.line; ctx.lineWidth = 1; ctx.beginPath();
+    // graticule: dotted volt lines, 8 time divisions, ruler ticks along the edges, dashed 0 V
+    ctx.lineWidth = 1; ctx.strokeStyle = col.grid; ctx.setLineDash([1, 3]); ctx.beginPath();
     for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step){ const y = Math.round(yOf(v)) + .5; ctx.moveTo(0,y); ctx.lineTo(W,y); }
-    for (let q = 1; q < 4; q++){ const x = Math.round(W*q/4) + .5; ctx.moveTo(x, 0); ctx.lineTo(x, ph); }
+    for (let q = 1; q < 8; q++){ const x = Math.round(W*q/8) + .5; ctx.moveTo(x, 0); ctx.lineTo(x, ph); }
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = col.axis; ctx.beginPath();
+    for (let q = 0; q <= 40; q++){ const x = Math.round(W*q/40) + .5, h = q % 5 ? 3 : 6; ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.moveTo(x, ph); ctx.lineTo(x, ph - h); }
+    for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step/5){ const y = Math.round(yOf(v)) + .5, h = Math.abs((v - sc.min)/sc.step - Math.round((v - sc.min)/sc.step)) < 1e-6 ? 6 : 3; ctx.moveTo(W, y); ctx.lineTo(W - h, y); }
     ctx.stroke();
-    if (sc.min < 0 && sc.max > 0){ const y = Math.round(yOf(0)) + .5; ctx.strokeStyle = col.dim; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]); }
+    if (sc.min < 0 && sc.max > 0){ const y = Math.round(yOf(0)) + .5; ctx.strokeStyle = col.axis; ctx.setLineDash([6, 3]); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]); }
     // trace
-    ctx.strokeStyle = col.c[k]; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.beginPath(); let on = false;
+    ctx.strokeStyle = col.c[k]; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.shadowColor = col.c[k]; ctx.shadowBlur = col.glow; ctx.beginPath(); let on = false;
     for (let x = 0; x < W; x++){ if (hi[x] === -Infinity) continue;
       const a = yOf(hi[x]), b = yOf(lo[x]); on ? ctx.lineTo(x, a) : ctx.moveTo(x, a); on = true; if (b - a > 1) ctx.lineTo(x, b); }
-    ctx.stroke();
+    ctx.stroke(); ctx.shadowBlur = 0;
     // voltage labels on a backing so they stay readable over the trace
     ctx.textBaseline = 'middle';
     for (let v = sc.min; v <= sc.max + sc.step/2; v += sc.step){ const l = (Math.abs(v) < sc.step/1e3 ? 0 : v).toFixed(Math.max(0, Math.ceil(-Math.log10(sc.step) + 1e-9))) + ' V', y = yOf(v), w = ctx.measureText(l).width;
-      ctx.fillStyle = col.panel; ctx.fillRect(4, y - 7, w + 6, 14); ctx.fillStyle = col.dim; ctx.fillText(l, 7, y); }
+      ctx.fillStyle = col.scr; ctx.fillRect(4, y - 7, w + 6, 14); ctx.fillStyle = col.txt; ctx.fillText(l, 7, y); }
     // touch crosshair: header shows the value under the finger
     if (touchX != null && count){
       const t = t0 + touchX/W*span, j = ix(Math.min(count - 1, lowerBound(t))), v = val(k, j), y = yOf(v);
-      ctx.strokeStyle = col.fg; ctx.globalAlpha = .55; ctx.beginPath(); ctx.moveTo(touchX + .5, 0); ctx.lineTo(touchX + .5, ph); ctx.stroke(); ctx.globalAlpha = 1;
-      ctx.fillStyle = col.c[k]; ctx.beginPath(); ctx.arc(touchX, y, 4, 0, 7); ctx.fill(); ctx.strokeStyle = col.panel; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.strokeStyle = col.txt; ctx.globalAlpha = .8; ctx.beginPath(); ctx.moveTo(touchX + .5, 0); ctx.lineTo(touchX + .5, ph); ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.fillStyle = col.c[k]; ctx.beginPath(); ctx.arc(touchX, y, 4, 0, 7); ctx.fill(); ctx.strokeStyle = col.scr; ctx.lineWidth = 1.5; ctx.stroke();
       $('#at' + k).textContent = clock(T[j]); $('#v' + k).innerHTML = valTxt(v);
     }
     ctx.restore();
     if (last){ // time axis
-      ctx.fillStyle = col.dim; ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = col.txt; ctx.textBaseline = 'alphabetic';
       for (let i = 1; i <= 3; i++){ const x = W*i/4, lbl = '−' + ago(span*(1 - i/4)); ctx.fillText(lbl, x - ctx.measureText(lbl).width/2, H - 5); }
       const nowL = paused ? clock(t1) : 'now'; ctx.fillText(nowL, W - ctx.measureText(nowL).width - 6, H - 5);
     }
@@ -411,8 +449,9 @@ function readouts(){
     $('#mn' + k).textContent = sc.wMin != null ? fmt(sc.wMin) + ' V' : '—';
     $('#mx' + k).textContent = sc.wMax != null ? fmt(sc.wMax) + ' V' : '—';
     const lim = RANGE*st.ch[k].mult, over = sc.wMax > lim*1.001 || sc.wMin < -lim*1.001, e = $('#sc' + k);
-    e.classList.toggle('over', over);
-    e.textContent = over ? 'OVER ±' + fmt(lim) + ' V' : !sc.step ? '' : VOLTS[st.vdiv][0] === 'full' ? `FULL ±${+lim.toPrecision(3)} V` : (st.vdiv ? '' : 'AUTO · ') + divTxt(sc.step);
+    e.classList.toggle('over', over); $('#strip' + k).classList.toggle('over', over);
+    e.textContent = over ? 'OVER ±' + fmt(lim) + ' V' : !sc.step ? '' : VOLTS[st.vdiv][0] === 'full' ? `±${+lim.toPrecision(3)} V` : divTxt(sc.step);
+    $('#scc' + k).textContent = VOLTS[st.vdiv][0] === 'full' ? 'FULL' : st.vdiv ? 'SCALE' : 'AUTO';
   });
   sync();
 }
